@@ -48,15 +48,12 @@ export function normalizePhoneForWhatsApp(phone: string | null | undefined): str
   const digits = phone.replace(/\D/g, "");
   if (!digits) return null;
 
-  // Si en Chile ingresan 9 dígitos empezando con 9 (ej. 912345678)
   if (digits.length === 9 && digits.startsWith("9")) {
     return `56${digits}`;
   }
-  // Si ingresan 8 dígitos de celular chileno sin el 9 adelante
   if (digits.length === 8) {
     return `569${digits}`;
   }
-  // Si ya incluye código de país (ej. 56912345678)
   if (digits.length >= 10) {
     return digits;
   }
@@ -64,7 +61,7 @@ export function normalizePhoneForWhatsApp(phone: string | null | undefined): str
 }
 
 /**
- * Construye el mensaje exacto de WhatsApp y el link wa.me
+ * Construye el mensaje exacto de WhatsApp y el link wa.me para después del sorteo
  */
 export function buildWhatsAppLink(params: {
   participantName: string;
@@ -73,6 +70,55 @@ export function buildWhatsAppLink(params: {
   phone?: string | null;
 }): string {
   const message = `🎁 ¡Hola ${params.participantName}! Ya se hizo el sorteo del amigo secreto de ${params.groupName}. Entra a este link para ver a quién le regalas (es solo para ti, no lo compartas): ${params.personalUrl}`;
+  const encodedText = encodeURIComponent(message);
+  const cleanPhone = normalizePhoneForWhatsApp(params.phone);
+
+  if (cleanPhone) {
+    return `https://wa.me/${cleanPhone}?text=${encodedText}`;
+  }
+  return `https://wa.me/?text=${encodedText}`;
+}
+
+/**
+ * Construye el mensaje de WhatsApp para pedir a un integrante individual que complete sus datos y lista de deseos (antes del sorteo)
+ */
+export function buildPreDrawParticipantWhatsAppLink(params: {
+  participantName: string;
+  groupName: string;
+  personalUrl: string;
+  phone?: string | null;
+}): string {
+  const message = `🎄 ¡Hola ${params.participantName}! Te agregué al amigo secreto de ${params.groupName}. Entra a tu link personal para confirmar tus datos y anotar tu lista de deseos antes del sorteo (guarda este link, aquí mismo verás quién te tocó): ${params.personalUrl}`;
+  const encodedText = encodeURIComponent(message);
+  const cleanPhone = normalizePhoneForWhatsApp(params.phone);
+
+  if (cleanPhone) {
+    return `https://wa.me/${cleanPhone}?text=${encodedText}`;
+  }
+  return `https://wa.me/?text=${encodedText}`;
+}
+
+/**
+ * Construye el mensaje de WhatsApp para compartir el Link General de Invitación al grupo
+ */
+export function buildGroupInviteWhatsAppLink(params: {
+  groupName: string;
+  inviteUrl: string;
+}): string {
+  const message = `🎄🎁 ¡Hola! Estamos organizando el Amigo Secreto de "${params.groupName}". Entra a este link para inscribirte con tu nombre y anotar tu lista de deseos antes del sorteo: ${params.inviteUrl}`;
+  return `https://wa.me/?text=${encodeURIComponent(message)}`;
+}
+
+/**
+ * Construye el link de WhatsApp para que el propio participante se auto-envíe o guarde su link personal
+ */
+export function buildSelfSaveWhatsAppLink(params: {
+  participantName: string;
+  groupName: string;
+  personalUrl: string;
+  phone?: string | null;
+}): string {
+  const message = `📌 Mi link secreto de "${params.groupName}" (${params.participantName}). Aquí puedo editar mi lista de deseos y ver quién me tocó cuando se haga el sorteo: ${params.personalUrl}`;
   const encodedText = encodeURIComponent(message);
   const cleanPhone = normalizePhoneForWhatsApp(params.phone);
 

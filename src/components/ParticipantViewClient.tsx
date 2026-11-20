@@ -16,9 +16,17 @@ import {
   Clock,
   Heart,
   Link as LinkIcon,
+  User,
+  Phone,
+  MessageCircle,
+  Copy,
 } from "lucide-react";
-import { updateParticipantWishlistAction } from "@/app/actions";
-import { formatCLP, formatDateCL } from "@/lib/format";
+import { updateParticipantProfileAndWishlistAction } from "@/app/actions";
+import {
+  buildSelfSaveWhatsAppLink,
+  formatCLP,
+  formatDateCL,
+} from "@/lib/format";
 import { ParticipantPagePayload, WishlistItem } from "@/lib/types";
 
 export function ParticipantViewClient({
@@ -28,22 +36,45 @@ export function ParticipantViewClient({
 }) {
   const { participant, group, assignedTo } = data;
 
-  // Paso 1 -> Paso 2 -> Paso 3: Control de animación de revelación
+  // Control de animación de revelación
   const [stage, setStage] = useState<"welcome" | "opening" | "revealed">(
     "welcome"
   );
 
-  // Estado de "Mi lista de deseos" (hasta 5 ítems con link opcional)
+  // Estado de Datos Personales y Lista de Deseos
+  const [myName, setMyName] = useState(participant.name);
+  const [myPhone, setMyPhone] = useState(participant.phone || "");
   const [myWishlist, setMyWishlist] = useState<WishlistItem[]>(
     participant.wishlist.length > 0
       ? participant.wishlist
       : [{ id: "wish-1", title: "", url: "" }]
   );
+  const [profileCompletedAt, setProfileCompletedAt] = useState<string | null>(
+    participant.profile_completed_at
+  );
   const [savingWishlist, setSavingWishlist] = useState(false);
   const [wishlistSaved, setWishlistSaved] = useState(false);
   const [wishlistError, setWishlistError] = useState<string | null>(null);
+  const [copiedSelfLink, setCopiedSelfLink] = useState(false);
 
   const isDrawn = group.status === "drawn" && assignedTo !== null;
+
+  const getPersonalFullUrl = () => {
+    if (typeof window !== "undefined") {
+      return `${window.location.origin}/p/${participant.token}`;
+    }
+    return `/p/${participant.token}`;
+  };
+
+  const handleCopySelfLink = async () => {
+    try {
+      await navigator.clipboard.writeText(getPersonalFullUrl());
+      setCopiedSelfLink(true);
+      setTimeout(() => setCopiedSelfLink(false), 3000);
+    } catch {
+      // ignore
+    }
+  };
 
   const triggerCelebrationConfetti = () => {
     try {
@@ -71,7 +102,7 @@ export function ParticipantViewClient({
         });
       }, 280);
     } catch {
-      // Fallback en caso de dispositivo sin canvas
+      // Fallback
     }
   };
 
@@ -113,30 +144,44 @@ export function ParticipantViewClient({
     setWishlistSaved(false);
   };
 
-  const handleSaveWishlist = async (e: React.FormEvent) => {
+  const handleSaveProfileAndWishlist = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingWishlist(true);
     setWishlistError(null);
     setWishlistSaved(false);
 
     try {
-      const res = await updateParticipantWishlistAction(
+      const res = await updateParticipantProfileAndWishlistAction(
         participant.token,
-        myWishlist
+        {
+          name: myName,
+          phone: myPhone || null,
+          items: myWishlist,
+        }
       );
       if (!res.ok) {
-        setWishlistError(res.error || "No se pudo guardar tu lista.");
+        setWishlistError(res.error || "No se pudieron guardar tus datos.");
       } else {
-        if (res.data && res.data.length > 0) {
-          setMyWishlist(res.data);
+        if (res.data) {
+          setMyName(res.data.name);
+          setMyPhone(res.data.phone || "");
+          setMyWishlist(res.data.wishlist);
+          setProfileCompletedAt(res.data.profile_completed_at);
         }
         setWishlistSaved(true);
-        setTimeout(() => setWishlistSaved(false), 3500);
+        setTimeout(() => setWishlistSaved(false), 4000);
       }
     } finally {
       setSavingWishlist(false);
     }
   };
+
+  const selfWhatsAppUrl = buildSelfSaveWhatsAppLink({
+    participantName: myName || participant.name,
+    groupName: group.name,
+    personalUrl: getPersonalFullUrl(),
+    phone: myPhone,
+  });
 
   return (
     <div className="space-y-6 pb-10">
@@ -153,8 +198,8 @@ export function ParticipantViewClient({
               ⏳
             </div>
             <h1 className="font-display text-2xl font-bold text-white sm:text-3xl">
-              Hola <span className="text-amber-300">{participant.name}</span>,
-              estás en <span className="text-amber-300">{group.name}</span>
+              Hola <span className="text-amber-300">{myName}</span>, estás en{" "}
+              <span className="text-amber-300">{group.name}</span>
             </h1>
             <div className="mx-auto max-w-md rounded-2xl border border-amber-400/40 bg-amber-500/15 p-4">
               <p className="flex items-center justify-center gap-2 text-base font-extrabold text-amber-200">
@@ -162,9 +207,9 @@ export function ParticipantViewClient({
                 El sorteo todavía no se realiza
               </p>
               <p className="mt-1.5 text-xs leading-relaxed text-amber-100/85">
-                Mientras el organizador prepara el sorteo, aprovecha de escribir
-                abajo tu <strong>lista de deseos</strong> para que quien te
-                regale sepa qué te gustaría recibir.
+                Completa abajo{" "}
+                <strong>tus datos y tu lista de deseos</strong> para que el
+                organizador vea que ya estás listo/a para el sorteo.
               </p>
             </div>
           </div>
@@ -174,8 +219,8 @@ export function ParticipantViewClient({
         {isDrawn && stage === "welcome" && (
           <div className="mt-4 space-y-5">
             <h1 className="font-display text-2xl font-bold leading-snug text-white sm:text-3xl">
-              Hola <span className="text-amber-300">{participant.name}</span>,
-              tienes un amigo secreto en{" "}
+              Hola <span className="text-amber-300">{myName}</span>, tienes un
+              amigo secreto en{" "}
               <span className="text-amber-300">{group.name}</span>
             </h1>
 
@@ -192,7 +237,6 @@ export function ParticipantViewClient({
                 aria-label="Abrir caja de regalo"
                 className="group relative mx-auto flex h-36 w-36 animate-float items-center justify-center rounded-3xl border-4 border-amber-300 bg-gradient-to-br from-red-600 to-red-800 shadow-2xl shadow-amber-500/30 transition hover:scale-105 active:scale-95"
               >
-                {/* Cinta vertical y horizontal de regalo */}
                 <span className="pointer-events-none absolute inset-y-0 left-1/2 w-6 -translate-x-1/2 bg-amber-400/90" />
                 <span className="pointer-events-none absolute inset-x-0 top-1/2 h-6 -translate-y-1/2 bg-amber-400/90" />
                 <span className="relative z-10 text-6xl drop-shadow-lg transition-transform group-hover:scale-110">
@@ -229,7 +273,7 @@ export function ParticipantViewClient({
           <div className="animate-popIn mt-5 space-y-6">
             <div>
               <p className="text-xs font-extrabold uppercase tracking-widest text-amber-200/80">
-                ¡Sorpresa, {participant.name}! Te tocó regalarle a:
+                ¡Sorpresa, {myName}! Te tocó regalarle a:
               </p>
 
               <div className="my-3 rounded-3xl border-2 border-amber-300 bg-gradient-to-r from-amber-400/20 via-amber-300/25 to-amber-400/20 px-5 py-6 shadow-inner">
@@ -326,21 +370,32 @@ export function ParticipantViewClient({
         </div>
       </div>
 
-      {/* Sección 4: "Mi lista de deseos" */}
+      {/* Sección 4: "Mis datos y mi lista de deseos" */}
       <div className="rounded-3xl border border-white/15 bg-gradient-to-b from-emerald-950/95 to-red-950/95 p-5 shadow-2xl backdrop-blur-md sm:p-6">
-        <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-4">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/10 pb-4">
           <div>
-            <h2 className="flex items-center gap-2 font-display text-xl font-bold text-white">
-              <Gift className="h-5 w-5 text-amber-400" />
-              Mi lista de deseos
-            </h2>
-            <p className="mt-0.5 text-xs text-amber-200/80">
-              Escribe hasta 5 ideas de regalos que te gustaría recibir (con link
-              opcional). Tu amigo secreto verá esta lista al instante.
+            <div className="flex items-center gap-2">
+              <h2 className="flex items-center gap-2 font-display text-xl font-bold text-white">
+                <Gift className="h-5 w-5 text-amber-400" />
+                Mis datos y mi lista de deseos
+              </h2>
+              {profileCompletedAt ? (
+                <span className="rounded-full bg-emerald-500/25 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-300">
+                  ✓ Completado
+                </span>
+              ) : (
+                <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-300">
+                  Pendiente de guardar
+                </span>
+              )}
+            </div>
+            <p className="mt-1 text-xs text-amber-200/80">
+              Confirma tu nombre, tu WhatsApp opcional y escribe al menos 1 idea
+              de regalo (hasta 5 ítems con link opcional).
             </p>
           </div>
           <span className="shrink-0 rounded-full bg-white/10 px-2.5 py-1 text-xs font-bold text-amber-300">
-            {myWishlist.length}/5
+            {myWishlist.length}/5 deseos
           </span>
         </div>
 
@@ -352,62 +407,105 @@ export function ParticipantViewClient({
 
         {wishlistSaved && (
           <div className="mt-4 flex items-center gap-2 rounded-xl border border-emerald-400 bg-emerald-950/80 p-3 text-xs font-bold text-emerald-200">
-            <Check className="h-4 w-4 text-emerald-400" />
-            ¡Tu lista de deseos se guardó! Tu amigo secreto ya puede verla.
+            <Check className="h-4 w-4 shrink-0 text-emerald-400" />
+            ¡Tus datos y tu lista de deseos se guardaron! El organizador y tu
+            amigo secreto ya verán tu lista actualizada.
           </div>
         )}
 
-        <form onSubmit={handleSaveWishlist} className="mt-4 space-y-3">
-          {myWishlist.map((item, idx) => (
-            <div
-              key={item.id}
-              className="rounded-2xl border border-white/15 bg-black/30 p-3.5"
-            >
-              <div className="mb-2 flex items-center justify-between">
-                <span className="text-xs font-extrabold text-amber-300">
-                  Opción #{idx + 1}
-                </span>
-                {myWishlist.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveWishItem(item.id)}
-                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-red-300 hover:bg-red-500/20"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    Quitar
-                  </button>
-                )}
-              </div>
+        <form onSubmit={handleSaveProfileAndWishlist} className="mt-4 space-y-4">
+          {/* Sub-bloque: Nombre y Teléfono */}
+          <div className="grid grid-cols-1 gap-3 rounded-2xl border border-white/15 bg-black/25 p-3.5 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 flex items-center gap-1.5 text-xs font-extrabold text-amber-200">
+                <User className="h-3.5 w-3.5 text-amber-400" />
+                Mi nombre o apodo <span className="text-amber-400">*</span>
+              </label>
+              <input
+                type="text"
+                required
+                value={myName}
+                onChange={(e) => {
+                  setMyName(e.target.value);
+                  setWishlistSaved(false);
+                }}
+                placeholder="Tu nombre o apodo"
+                className="w-full rounded-xl border border-white/20 bg-black/40 px-3.5 py-2.5 text-sm text-white placeholder:text-white/40 focus:border-amber-400 focus:outline-none"
+              />
+            </div>
 
-              <div className="space-y-2">
-                <input
-                  type="text"
-                  placeholder="Ej: Libro de ciencia ficción, audífonos, polera talla M..."
-                  value={item.title}
-                  onChange={(e) =>
-                    handleWishChange(item.id, "title", e.target.value)
-                  }
-                  maxLength={180}
-                  className="w-full rounded-xl border border-white/20 bg-black/40 px-3.5 py-2.5 text-sm text-white placeholder:text-white/40 focus:border-amber-400 focus:outline-none"
-                />
+            <div>
+              <label className="mb-1 flex items-center gap-1.5 text-xs font-extrabold text-amber-200">
+                <Phone className="h-3.5 w-3.5 text-amber-400" />
+                Mi teléfono WhatsApp (opcional)
+              </label>
+              <input
+                type="tel"
+                value={myPhone}
+                onChange={(e) => {
+                  setMyPhone(e.target.value);
+                  setWishlistSaved(false);
+                }}
+                placeholder="Ej: +56 9 8765 4321"
+                className="w-full rounded-xl border border-white/20 bg-black/40 px-3.5 py-2.5 text-sm text-white placeholder:text-white/40 focus:border-amber-400 focus:outline-none"
+              />
+            </div>
+          </div>
 
-                <div className="relative">
-                  <LinkIcon className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-amber-300/60" />
+          {/* Sub-bloque: Ítems de Lista de Deseos */}
+          <div className="space-y-2.5">
+            {myWishlist.map((item, idx) => (
+              <div
+                key={item.id}
+                className="rounded-2xl border border-white/15 bg-black/30 p-3.5"
+              >
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-xs font-extrabold text-amber-300">
+                    Deseo #{idx + 1} {idx === 0 && "(obligatorio)"}
+                  </span>
+                  {myWishlist.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveWishItem(item.id)}
+                      className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-red-300 hover:bg-red-500/20"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Quitar
+                    </button>
+                  )}
+                </div>
+
+                <div className="space-y-2">
                   <input
                     type="text"
-                    placeholder="Link de referencia opcional (https://...)"
-                    value={item.url || ""}
+                    required={idx === 0}
+                    placeholder="Ej: Libro de ciencia ficción, audífonos, polera talla M..."
+                    value={item.title}
                     onChange={(e) =>
-                      handleWishChange(item.id, "url", e.target.value)
+                      handleWishChange(item.id, "title", e.target.value)
                     }
-                    className="w-full rounded-xl border border-white/15 bg-black/30 py-2 pl-9 pr-3 text-xs text-amber-200 placeholder:text-white/35 focus:border-amber-400 focus:outline-none"
+                    maxLength={180}
+                    className="w-full rounded-xl border border-white/20 bg-black/40 px-3.5 py-2.5 text-sm text-white placeholder:text-white/40 focus:border-amber-400 focus:outline-none"
                   />
+
+                  <div className="relative">
+                    <LinkIcon className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-amber-300/60" />
+                    <input
+                      type="text"
+                      placeholder="Link de referencia opcional (https://...)"
+                      value={item.url || ""}
+                      onChange={(e) =>
+                        handleWishChange(item.id, "url", e.target.value)
+                      }
+                      className="w-full rounded-xl border border-white/15 bg-black/30 py-2 pl-9 pr-3 text-xs text-amber-200 placeholder:text-white/35 focus:border-amber-400 focus:outline-none"
+                    />
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
+            ))}
+          </div>
 
-          <div className="flex flex-col gap-3 pt-2 sm:flex-row">
+          <div className="flex flex-col gap-3 pt-1 sm:flex-row">
             {myWishlist.length < 5 && (
               <button
                 type="button"
@@ -425,10 +523,47 @@ export function ParticipantViewClient({
               className="flex flex-1 items-center justify-center gap-2 rounded-2xl bg-amber-400 px-6 py-3.5 text-sm font-extrabold text-red-950 shadow-lg transition hover:bg-amber-300 active:scale-[0.99] disabled:opacity-50"
             >
               <Save className="h-4 w-4" />
-              {savingWishlist ? "Guardando..." : "Guardar mi lista de deseos"}
+              {savingWishlist
+                ? "Guardando..."
+                : "Guardar mis datos y lista de deseos"}
             </button>
           </div>
         </form>
+
+        {/* Bloque para que el integrante guarde o se auto-envíe su link personal */}
+        <div className="mt-5 border-t border-white/10 pt-4">
+          <p className="mb-2 text-xs font-bold text-amber-200/80">
+            📌 Guarda tu link personal para volver a entrar cuando quieras:
+          </p>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <a
+              href={selfWhatsAppUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center justify-center gap-2 rounded-xl bg-[#25D366]/20 border border-[#25D366]/50 px-3.5 py-2.5 text-xs font-extrabold text-emerald-200 transition hover:bg-[#25D366]/30"
+            >
+              <MessageCircle className="h-4 w-4" />
+              Guardar link en mi WhatsApp
+            </a>
+            <button
+              type="button"
+              onClick={handleCopySelfLink}
+              className="flex items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/10 px-3.5 py-2.5 text-xs font-extrabold text-white transition hover:bg-white/20"
+            >
+              {copiedSelfLink ? (
+                <>
+                  <Check className="h-4 w-4 text-emerald-300" />
+                  ¡Link copiado!
+                </>
+              ) : (
+                <>
+                  <Copy className="h-4 w-4" />
+                  Copiar mi link personal
+                </>
+              )}
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   );

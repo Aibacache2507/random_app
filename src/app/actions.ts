@@ -11,6 +11,7 @@ import {
 import {
   AdminDashboardPayload,
   AssignmentPairView,
+  GroupJoinPayload,
   ParticipantPagePayload,
   WishlistItem,
 } from "@/lib/types";
@@ -45,8 +46,9 @@ export async function createGroupAction(input: {
     }
 
     const adminToken = generateSecureToken(24); // 48 hex chars
+    const inviteToken = generateSecureToken(24); // 48 hex chars
 
-    // Modo Local sin Supabase configurado (para pruebas locales inmediatas)
+    // Modo Local sin Supabase configurado
     if (!isSupabaseConfigured()) {
       const db = await readLocalDb();
       const groupId = newUuid();
@@ -61,6 +63,8 @@ export async function createGroupAction(input: {
         event_place: input.eventPlace?.trim() || null,
         notes: input.notes?.trim() || null,
         admin_token: adminToken,
+        invite_token: inviteToken,
+        invite_enabled: true,
         allow_admin_view: false,
         status: "draft",
         drawn_at: null,
@@ -77,6 +81,8 @@ export async function createGroupAction(input: {
           phone: input.organizerPhone?.trim() || null,
           token: generateSecureToken(24),
           wishlist: [],
+          link_opened_at: null,
+          profile_completed_at: null,
           viewed_at: null,
           created_at: nowIso,
         });
@@ -91,7 +97,8 @@ export async function createGroupAction(input: {
 
     const supabase = getSupabaseAdmin();
 
-    const { data: group, error: groupErr } = await supabase
+    // Intentar insertar con invite_token e invite_enabled
+    let { data: group, error: groupErr } = await supabase
       .from("groups")
       .insert({
         name: cleanName,
@@ -101,11 +108,34 @@ export async function createGroupAction(input: {
         event_place: input.eventPlace?.trim() || null,
         notes: input.notes?.trim() || null,
         admin_token: adminToken,
+        invite_token: inviteToken,
+        invite_enabled: true,
         allow_admin_view: false,
         status: "draft",
       })
       .select("id, name, admin_token")
       .single();
+
+    // Fallback si la tabla en Supabase no tenía invite_token aún
+    if (groupErr) {
+      const fallbackRes = await supabase
+        .from("groups")
+        .insert({
+          name: cleanName,
+          budget_amount: Math.round(budget),
+          currency: "CLP",
+          event_date: input.eventDate?.trim() || null,
+          event_place: input.eventPlace?.trim() || null,
+          notes: input.notes?.trim() || null,
+          admin_token: adminToken,
+          allow_admin_view: false,
+          status: "draft",
+        })
+        .select("id, name, admin_token")
+        .single();
+      group = fallbackRes.data;
+      groupErr = fallbackRes.error;
+    }
 
     if (groupErr || !group) {
       console.error("Error creating group:", groupErr);
@@ -148,7 +178,7 @@ export async function createGroupAction(input: {
 
 /**
  * 2. Obtener datos del panel de administrador por adminToken
- * IMPORTANTE: Nunca devuelve las asignaciones aquí.
+ * Incluye el estado de quién abrió su link, quién completó sus datos/deseos y quién vio el sorteo.
  */
 export async function getAdminDashboardData(
   adminToken: string
@@ -160,6 +190,12 @@ export async function getAdminDashboardData(
     const group = db.groups.find((g) => g.admin_token === adminToken);
     if (!group) return null;
 
+    if (!group.invite_token) {
+      group.invite_token = generateSecureToken(24);
+      group.invite_enabled = group.status !== "drawn";
+      await writeLocalDb(db);
+    }
+
     const participants = db.participants
       .filter((p) => p.group_id === group.id)
       .sort((a, b) => a.created_at.localeCompare(b.created_at));
@@ -167,15 +203,22 @@ export async function getAdminDashboardData(
     return {
       group,
       adminToken,
-      participants: participants.map((p) => ({
-        id: p.id,
-        name: p.name,
-        phone: p.phone,
-        token: p.token,
-        viewed_at: p.viewed_at,
-        wishlist_count: Array.isArray(p.wishlist) ? p.wishlist.length : 0,
-        created_at: p.created_at,
-      })),
+      participants: participants.map((p) => {
+        const wl = normalizeWishlist(p.wishlist);
+        return {
+          id: p.id,
+          name: p.name,
+          phone: p.phone,
+          token: p.token,
+          link_opened_at: p.link_opened_at || p.viewed_at || null,
+          profile_completed_at:
+            p.profile_completed_at || (wl.length > 0 ? p.created_at : null),
+          viewed_at: p.viewed_at,
+          wishlist: wl,
+          wishlist_count: wl.length,
+          created_at: p.created_at,
+        };
+      }),
     };
   }
 
@@ -184,12 +227,14 @@ export async function getAdminDashboardData(
   const { data: group, error: groupErr } = await supabase
     .from("groups")
     .select(
-      "id, name, budget_amount, currency, event_date, event_place, notes, allow_admin_view, status, drawn_at, needs_redraw, created_at"
+      "id, name, budget_amount, currency, event_date, event_place, notes, invite_token, invite_enabled, allow_admin_view, status, drawn_at, needs_redraw, created_at"
     )
     .eq("admin_token", adminToken)
     .single();
 
-  if (groupErr || !group) {
+  let finalGroup = group;
+
+  if (groupErr || !finalGroup) {
     const { data: fallbackGroup, error: fallbackErr } = await supabase
       .from("groups")
       .select(
@@ -199,46 +244,63 @@ export async function getAdminDashboardData(
       .single();
 
     if (fallbackErr || !fallbackGroup) return null;
+    finalGroup = {
+      ...fallbackGroup,
+      invite_token: null,
+      invite_enabled: fallbackGroup.status !== "drawn",
+      needs_redraw: false,
+    };
+  } else if (!finalGroup.invite_token) {
+    // Generar invite_token automáticamente si el grupo era anterior
+    const generatedInvite = generateSecureToken(24);
+    await supabase
+      .from("groups")
+      .update({ invite_token: generatedInvite })
+      .eq("id", finalGroup.id);
+    finalGroup.invite_token = generatedInvite;
+  }
 
-    const { data: participants } = await supabase
+  let { data: participants, error: partErr } = await supabase
+    .from("participants")
+    .select(
+      "id, name, phone, token, link_opened_at, profile_completed_at, viewed_at, wishlist, created_at"
+    )
+    .eq("group_id", finalGroup.id)
+    .order("created_at", { ascending: true });
+
+  if (partErr) {
+    const fallbackPart = await supabase
       .from("participants")
       .select("id, name, phone, token, viewed_at, wishlist, created_at")
-      .eq("group_id", fallbackGroup.id)
+      .eq("group_id", finalGroup.id)
       .order("created_at", { ascending: true });
 
-    return {
-      group: { ...fallbackGroup, needs_redraw: false },
-      adminToken,
-      participants: (participants || []).map((p) => ({
+    participants = (fallbackPart.data || []).map((p) => ({
+      ...p,
+      link_opened_at: p.viewed_at,
+      profile_completed_at: null,
+    }));
+  }
+
+  return {
+    group: finalGroup,
+    adminToken,
+    participants: (participants || []).map((p) => {
+      const wl = normalizeWishlist(p.wishlist);
+      return {
         id: p.id,
         name: p.name,
         phone: p.phone,
         token: p.token,
+        link_opened_at: p.link_opened_at || p.viewed_at || null,
+        profile_completed_at:
+          p.profile_completed_at || (wl.length > 0 ? p.created_at : null),
         viewed_at: p.viewed_at,
-        wishlist_count: Array.isArray(p.wishlist) ? p.wishlist.length : 0,
+        wishlist: wl,
+        wishlist_count: wl.length,
         created_at: p.created_at,
-      })),
-    };
-  }
-
-  const { data: participants } = await supabase
-    .from("participants")
-    .select("id, name, phone, token, viewed_at, wishlist, created_at")
-    .eq("group_id", group.id)
-    .order("created_at", { ascending: true });
-
-  return {
-    group,
-    adminToken,
-    participants: (participants || []).map((p) => ({
-      id: p.id,
-      name: p.name,
-      phone: p.phone,
-      token: p.token,
-      viewed_at: p.viewed_at,
-      wishlist_count: Array.isArray(p.wishlist) ? p.wishlist.length : 0,
-      created_at: p.created_at,
-    })),
+      };
+    }),
   };
 }
 
@@ -317,7 +379,7 @@ export async function updateGroupDetailsAction(
 }
 
 /**
- * 4. Agregar participante al grupo
+ * 4. Agregar participante al grupo desde el Panel de Admin
  */
 export async function addParticipantAction(
   adminToken: string,
@@ -352,6 +414,8 @@ export async function addParticipantAction(
         phone: input.phone?.trim() || null,
         token: generateSecureToken(24),
         wishlist: [],
+        link_opened_at: null,
+        profile_completed_at: null,
         viewed_at: null,
         created_at: new Date().toISOString(),
       });
@@ -424,7 +488,7 @@ export async function addParticipantAction(
 }
 
 /**
- * 5. Editar participante
+ * 5. Editar participante desde el Panel de Admin
  */
 export async function updateParticipantAction(
   adminToken: string,
@@ -558,6 +622,7 @@ export async function deleteParticipantAction(
 
 /**
  * 7. Realizar o Volver a Realizar el Sorteo (Algoritmo de Sattolo en el servidor)
+ * Al realizar el sorteo, cierra automáticamente el link general de invitación (invite_enabled = false).
  */
 export async function performDrawAction(
   adminToken: string
@@ -602,6 +667,7 @@ export async function performDrawAction(
       group.status = "drawn";
       group.drawn_at = nowIso;
       group.needs_redraw = false;
+      group.invite_enabled = false; // Cerrar link de invitación automáticamente
 
       await writeLocalDb(db);
       revalidatePath(`/admin/${adminToken}`);
@@ -675,6 +741,7 @@ export async function performDrawAction(
         status: "drawn",
         drawn_at: nowIso,
         needs_redraw: false,
+        invite_enabled: false,
       })
       .eq("id", group.id);
 
@@ -743,6 +810,61 @@ export async function toggleAllowAdminViewAction(
     return {
       ok: false,
       error: err instanceof Error ? err.message : "Error al actualizar permiso.",
+    };
+  }
+}
+
+/**
+ * 8b. Activar / Desactivar el Link General de Invitación (invite_enabled)
+ */
+export async function toggleInviteLinkAction(
+  adminToken: string,
+  enabled: boolean
+): Promise<ActionResponse> {
+  try {
+    if (!isSupabaseConfigured()) {
+      const db = await readLocalDb();
+      const group = db.groups.find((g) => g.admin_token === adminToken);
+      if (!group) return { ok: false, error: "Grupo no encontrado." };
+      group.invite_enabled = Boolean(enabled);
+      await writeLocalDb(db);
+      revalidatePath(`/admin/${adminToken}`);
+      return { ok: true };
+    }
+
+    const supabase = getSupabaseAdmin();
+    const { data: group } = await supabase
+      .from("groups")
+      .select("id")
+      .eq("admin_token", adminToken)
+      .single();
+
+    if (!group) {
+      return { ok: false, error: "Grupo no encontrado." };
+    }
+
+    const { error } = await supabase
+      .from("groups")
+      .update({ invite_enabled: Boolean(enabled) })
+      .eq("id", group.id);
+
+    if (error) {
+      return {
+        ok: false,
+        error:
+          "No se pudo cambiar el estado del link de invitación. Asegúrate de haber ejecutado el SQL actualizado en Supabase.",
+      };
+    }
+
+    revalidatePath(`/admin/${adminToken}`);
+    return { ok: true };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : "Error al cambiar estado del link de invitación.",
     };
   }
 }
@@ -843,6 +965,9 @@ export async function getAdminAssignmentsAction(
 
 /**
  * 10. Obtener datos para la vista del participante (/p/[token])
+ * Registra automáticamente:
+ * - link_opened_at: la primera vez que el participante abre su link (incluso antes del sorteo).
+ * - viewed_at: la primera vez que el participante abre su link cuando el sorteo ya se realizó.
  */
 export async function getParticipantViewData(
   participantToken: string
@@ -856,6 +981,14 @@ export async function getParticipantViewData(
 
     const group = db.groups.find((g) => g.id === participant.group_id);
     if (!group) return null;
+
+    const nowIso = new Date().toISOString();
+    let dbModified = false;
+
+    if (!participant.link_opened_at) {
+      participant.link_opened_at = nowIso;
+      dbModified = true;
+    }
 
     let assignedTo: { name: string; wishlist: WishlistItem[] } | null = null;
     let viewedAt = participant.viewed_at;
@@ -875,22 +1008,31 @@ export async function getParticipantViewData(
             wishlist: normalizeWishlist(receiver.wishlist),
           };
           if (!participant.viewed_at) {
-            const nowIso = new Date().toISOString();
             participant.viewed_at = nowIso;
             viewedAt = nowIso;
             isFirstView = true;
-            await writeLocalDb(db);
+            dbModified = true;
           }
         }
       }
     }
 
+    if (dbModified) {
+      await writeLocalDb(db);
+    }
+
+    const wl = normalizeWishlist(participant.wishlist);
+
     return {
       participant: {
         id: participant.id,
         name: participant.name,
+        phone: participant.phone,
         token: participant.token,
-        wishlist: normalizeWishlist(participant.wishlist),
+        wishlist: wl,
+        link_opened_at: participant.link_opened_at,
+        profile_completed_at:
+          participant.profile_completed_at || (wl.length > 0 ? participant.created_at : null),
         viewed_at: viewedAt,
         is_first_view: isFirstView,
       },
@@ -910,13 +1052,39 @@ export async function getParticipantViewData(
 
   const supabase = getSupabaseAdmin();
 
-  const { data: participant, error: partErr } = await supabase
+  let { data: participant, error: partErr } = await supabase
     .from("participants")
-    .select("id, group_id, name, token, wishlist, viewed_at")
+    .select(
+      "id, group_id, name, phone, token, wishlist, link_opened_at, profile_completed_at, viewed_at, created_at"
+    )
     .eq("token", participantToken)
     .single();
 
-  if (partErr || !participant) return null;
+  if (partErr || !participant) {
+    const fallbackRes = await supabase
+      .from("participants")
+      .select("id, group_id, name, phone, token, wishlist, viewed_at, created_at")
+      .eq("token", participantToken)
+      .single();
+    if (fallbackRes.error || !fallbackRes.data) return null;
+    participant = {
+      ...fallbackRes.data,
+      link_opened_at: fallbackRes.data.viewed_at,
+      profile_completed_at: null,
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  let linkOpenedAt = participant.link_opened_at;
+
+  // Registrar primera vez que el participante abre su link (antes o después del sorteo)
+  if (!linkOpenedAt) {
+    linkOpenedAt = nowIso;
+    await supabase
+      .from("participants")
+      .update({ link_opened_at: nowIso })
+      .eq("id", participant.id);
+  }
 
   const { data: group, error: groupErr } = await supabase
     .from("groups")
@@ -964,7 +1132,6 @@ export async function getParticipantViewData(
         };
 
         if (!participant.viewed_at) {
-          const nowIso = new Date().toISOString();
           await supabase
             .from("participants")
             .update({ viewed_at: nowIso })
@@ -976,12 +1143,18 @@ export async function getParticipantViewData(
     }
   }
 
+  const wl = normalizeWishlist(participant.wishlist);
+
   return {
     participant: {
       id: participant.id,
       name: participant.name,
+      phone: participant.phone,
       token: participant.token,
-      wishlist: normalizeWishlist(participant.wishlist),
+      wishlist: wl,
+      link_opened_at: linkOpenedAt,
+      profile_completed_at:
+        participant.profile_completed_at || (wl.length > 0 ? participant.created_at : null),
       viewed_at: viewedAt,
       is_first_view: isFirstView,
     },
@@ -1000,18 +1173,40 @@ export async function getParticipantViewData(
 }
 
 /**
- * 11. Guardar / Actualizar la lista de deseos del participante (hasta 5 ítems con link opcional)
+ * 11. Guardar / Actualizar datos personales (Nombre, Teléfono) y Lista de deseos del participante
+ * Exige al menos 1 deseo escrito para marcar profile_completed_at ("Datos y deseos listos").
  */
-export async function updateParticipantWishlistAction(
+export async function updateParticipantProfileAndWishlistAction(
   participantToken: string,
-  items: WishlistItem[]
-): Promise<ActionResponse<WishlistItem[]>> {
+  input: {
+    name: string;
+    phone?: string | null;
+    items: WishlistItem[];
+  }
+): Promise<
+  ActionResponse<{
+    name: string;
+    phone: string | null;
+    wishlist: WishlistItem[];
+    profile_completed_at: string;
+  }>
+> {
   try {
     if (!participantToken || participantToken.length < 32) {
       return { ok: false, error: "Link de participante inválido." };
     }
 
-    const sanitized: WishlistItem[] = (items || [])
+    const cleanName = input.name?.trim();
+    if (!cleanName || cleanName.length < 2) {
+      return {
+        ok: false,
+        error: "Por favor ingresa tu nombre o apodo (mínimo 2 caracteres).",
+      };
+    }
+
+    const cleanPhone = input.phone?.trim() || null;
+
+    const sanitized: WishlistItem[] = (input.items || [])
       .map((item, idx) => ({
         id: item.id || `wish-${idx}-${Date.now()}`,
         title: (item.title || "").trim().slice(0, 180),
@@ -1020,23 +1215,61 @@ export async function updateParticipantWishlistAction(
       .filter((item) => item.title.length > 0)
       .slice(0, 5);
 
+    if (sanitized.length === 0) {
+      return {
+        ok: false,
+        error:
+          "Por favor escribe al menos 1 deseo en tu lista para completar tus datos.",
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+
     if (!isSupabaseConfigured()) {
       const db = await readLocalDb();
       const participant = db.participants.find((p) => p.token === participantToken);
       if (!participant) {
         return { ok: false, error: "Participante no encontrado." };
       }
+
+      // Verificar que no choque el nombre con otro participante del mismo grupo
+      const duplicate = db.participants.some(
+        (p) =>
+          p.group_id === participant.group_id &&
+          p.id !== participant.id &&
+          p.name.trim().toLowerCase() === cleanName.toLowerCase()
+      );
+      if (duplicate) {
+        return {
+          ok: false,
+          error: `Ya hay otra persona registrada como "${cleanName}" en este grupo.`,
+        };
+      }
+
+      participant.name = cleanName;
+      participant.phone = cleanPhone;
       participant.wishlist = sanitized;
+      participant.link_opened_at = participant.link_opened_at || nowIso;
+      participant.profile_completed_at = nowIso;
+
       await writeLocalDb(db);
       revalidatePath(`/p/${participantToken}`);
-      return { ok: true, data: sanitized };
+      return {
+        ok: true,
+        data: {
+          name: cleanName,
+          phone: cleanPhone,
+          wishlist: sanitized,
+          profile_completed_at: nowIso,
+        },
+      };
     }
 
     const supabase = getSupabaseAdmin();
 
     const { data: participant } = await supabase
       .from("participants")
-      .select("id")
+      .select("id, group_id")
       .eq("token", participantToken)
       .single();
 
@@ -1044,22 +1277,319 @@ export async function updateParticipantWishlistAction(
       return { ok: false, error: "Participante no encontrado." };
     }
 
+    const { data: existing } = await supabase
+      .from("participants")
+      .select("id, name")
+      .eq("group_id", participant.group_id);
+
+    const duplicate = (existing || []).some(
+      (p) =>
+        p.id !== participant.id &&
+        p.name.trim().toLowerCase() === cleanName.toLowerCase()
+    );
+    if (duplicate) {
+      return {
+        ok: false,
+        error: `Ya hay otra persona registrada como "${cleanName}" en este grupo.`,
+      };
+    }
+
     const { error } = await supabase
       .from("participants")
-      .update({ wishlist: sanitized })
+      .update({
+        name: cleanName,
+        phone: cleanPhone,
+        wishlist: sanitized,
+        profile_completed_at: nowIso,
+      })
       .eq("id", participant.id);
 
     if (error) {
-      return { ok: false, error: "No se pudo guardar tu lista de deseos." };
+      // Fallback si la columna profile_completed_at aún no está en la tabla
+      const fallbackUpd = await supabase
+        .from("participants")
+        .update({
+          name: cleanName,
+          phone: cleanPhone,
+          wishlist: sanitized,
+        })
+        .eq("id", participant.id);
+
+      if (fallbackUpd.error) {
+        return { ok: false, error: "No se pudieron guardar tus datos." };
+      }
     }
 
     revalidatePath(`/p/${participantToken}`);
-    return { ok: true, data: sanitized };
+    return {
+      ok: true,
+      data: {
+        name: cleanName,
+        phone: cleanPhone,
+        wishlist: sanitized,
+        profile_completed_at: nowIso,
+      },
+    };
   } catch (err: unknown) {
     return {
       ok: false,
       error:
-        err instanceof Error ? err.message : "Error al guardar la lista de deseos.",
+        err instanceof Error
+          ? err.message
+          : "Error al guardar tus datos y lista de deseos.",
+    };
+  }
+}
+
+/**
+ * 12. Obtener datos del grupo por Link General de Invitación (/unirse/[inviteToken])
+ */
+export async function getGroupByInviteTokenData(
+  inviteToken: string
+): Promise<GroupJoinPayload | null> {
+  if (!inviteToken || inviteToken.length < 32) return null;
+
+  if (!isSupabaseConfigured()) {
+    const db = await readLocalDb();
+    const group = db.groups.find((g) => g.invite_token === inviteToken);
+    if (!group) return null;
+
+    const count = db.participants.filter((p) => p.group_id === group.id).length;
+
+    return {
+      inviteToken,
+      group: {
+        id: group.id,
+        name: group.name,
+        budget_amount: group.budget_amount,
+        currency: group.currency,
+        event_date: group.event_date,
+        event_place: group.event_place,
+        notes: group.notes,
+        status: group.status,
+        invite_enabled: group.invite_enabled !== false,
+        participant_count: count,
+      },
+    };
+  }
+
+  const supabase = getSupabaseAdmin();
+
+  const { data: group, error } = await supabase
+    .from("groups")
+    .select(
+      "id, name, budget_amount, currency, event_date, event_place, notes, status, invite_enabled"
+    )
+    .eq("invite_token", inviteToken)
+    .single();
+
+  if (error || !group) return null;
+
+  const { count } = await supabase
+    .from("participants")
+    .select("id", { count: "exact", head: true })
+    .eq("group_id", group.id);
+
+  return {
+    inviteToken,
+    group: {
+      id: group.id,
+      name: group.name,
+      budget_amount: group.budget_amount,
+      currency: group.currency,
+      event_date: group.event_date,
+      event_place: group.event_place,
+      notes: group.notes,
+      status: group.status,
+      invite_enabled: group.invite_enabled !== false,
+      participant_count: count || 0,
+    },
+  };
+}
+
+/**
+ * 13. Inscribirse como nuevo integrante desde el Link General de Invitación (/unirse/[inviteToken])
+ * Crea al participante con su Nombre, Teléfono y Lista de Deseos (mínimo 1 deseo obligatorio),
+ * marca link_opened_at y profile_completed_at como completados, y devuelve su token único (/p/[token]).
+ */
+export async function joinGroupViaInviteAction(
+  inviteToken: string,
+  input: {
+    name: string;
+    phone?: string | null;
+    items: WishlistItem[];
+  }
+): Promise<ActionResponse<{ participantToken: string; participantName: string }>> {
+  try {
+    if (!inviteToken || inviteToken.length < 32) {
+      return { ok: false, error: "Link de invitación inválido." };
+    }
+
+    const cleanName = input.name?.trim();
+    if (!cleanName || cleanName.length < 2) {
+      return {
+        ok: false,
+        error: "Por favor ingresa tu nombre o apodo (mínimo 2 caracteres).",
+      };
+    }
+
+    const cleanPhone = input.phone?.trim() || null;
+
+    const sanitized: WishlistItem[] = (input.items || [])
+      .map((item, idx) => ({
+        id: item.id || `wish-${idx}-${Date.now()}`,
+        title: (item.title || "").trim().slice(0, 180),
+        url: item.url ? sanitizeOptionalUrl(item.url.trim()) : undefined,
+      }))
+      .filter((item) => item.title.length > 0)
+      .slice(0, 5);
+
+    if (sanitized.length === 0) {
+      return {
+        ok: false,
+        error:
+          "Escribe al menos 1 opción en tu lista de deseos para completar tu inscripción.",
+      };
+    }
+
+    const participantToken = generateSecureToken(24);
+    const nowIso = new Date().toISOString();
+
+    if (!isSupabaseConfigured()) {
+      const db = await readLocalDb();
+      const group = db.groups.find((g) => g.invite_token === inviteToken);
+      if (!group) {
+        return { ok: false, error: "Grupo no encontrado." };
+      }
+
+      if (group.invite_enabled === false) {
+        return {
+          ok: false,
+          error: "Las inscripciones para este grupo están cerradas.",
+        };
+      }
+
+      const duplicate = db.participants.some(
+        (p) =>
+          p.group_id === group.id &&
+          p.name.trim().toLowerCase() === cleanName.toLowerCase()
+      );
+      if (duplicate) {
+        return {
+          ok: false,
+          error: `Ya existe un integrante inscrito con el nombre "${cleanName}". Si eres tú, pídele tu link personal al organizador o agrega tu apellido.`,
+        };
+      }
+
+      db.participants.push({
+        id: newUuid(),
+        group_id: group.id,
+        name: cleanName,
+        phone: cleanPhone,
+        token: participantToken,
+        wishlist: sanitized,
+        link_opened_at: nowIso,
+        profile_completed_at: nowIso,
+        viewed_at: null,
+        created_at: nowIso,
+      });
+
+      if (group.status === "drawn") {
+        group.needs_redraw = true;
+      }
+
+      await writeLocalDb(db);
+      return {
+        ok: true,
+        data: {
+          participantToken,
+          participantName: cleanName,
+        },
+      };
+    }
+
+    const supabase = getSupabaseAdmin();
+    const { data: group } = await supabase
+      .from("groups")
+      .select("id, status, invite_enabled, admin_token")
+      .eq("invite_token", inviteToken)
+      .single();
+
+    if (!group) {
+      return { ok: false, error: "Grupo no encontrado." };
+    }
+
+    if (group.invite_enabled === false) {
+      return {
+        ok: false,
+        error: "Las inscripciones por link para este grupo están cerradas.",
+      };
+    }
+
+    const { data: existing } = await supabase
+      .from("participants")
+      .select("id, name")
+      .eq("group_id", group.id);
+
+    const duplicate = (existing || []).some(
+      (p) => p.name.trim().toLowerCase() === cleanName.toLowerCase()
+    );
+    if (duplicate) {
+      return {
+        ok: false,
+        error: `Ya existe un integrante inscrito con el nombre "${cleanName}". Agrega tu apellido o inicial para diferenciarte.`,
+      };
+    }
+
+    const { error: insErr } = await supabase.from("participants").insert({
+      group_id: group.id,
+      name: cleanName,
+      phone: cleanPhone,
+      token: participantToken,
+      wishlist: sanitized,
+      link_opened_at: nowIso,
+      profile_completed_at: nowIso,
+    });
+
+    if (insErr) {
+      // Fallback sin las columnas nuevas si el usuario aún no migró
+      const fallbackIns = await supabase.from("participants").insert({
+        group_id: group.id,
+        name: cleanName,
+        phone: cleanPhone,
+        token: participantToken,
+        wishlist: sanitized,
+      });
+      if (fallbackIns.error) {
+        return { ok: false, error: "No se pudo completar tu inscripción." };
+      }
+    }
+
+    if (group.status === "drawn") {
+      await supabase
+        .from("groups")
+        .update({ needs_redraw: true })
+        .eq("id", group.id);
+    }
+
+    if (group.admin_token) {
+      revalidatePath(`/admin/${group.admin_token}`);
+    }
+
+    return {
+      ok: true,
+      data: {
+        participantToken,
+        participantName: cleanName,
+      },
+    };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : "Error inesperado al inscribirse en el grupo.",
     };
   }
 }

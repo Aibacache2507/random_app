@@ -23,6 +23,10 @@ import {
   Save,
   X,
   Gift,
+  Link2,
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
 } from "lucide-react";
 import {
   addParticipantAction,
@@ -30,10 +34,13 @@ import {
   getAdminAssignmentsAction,
   performDrawAction,
   toggleAllowAdminViewAction,
+  toggleInviteLinkAction,
   updateGroupDetailsAction,
   updateParticipantAction,
 } from "@/app/actions";
 import {
+  buildGroupInviteWhatsAppLink,
+  buildPreDrawParticipantWhatsAppLink,
   buildWhatsAppLink,
   formatCLP,
   formatDateCL,
@@ -54,9 +61,16 @@ export function AdminDashboardClient({
 
   // Estados para copiar links
   const [copiedAdmin, setCopiedAdmin] = useState(false);
+  const [copiedInvite, setCopiedInvite] = useState(false);
   const [copiedParticipantId, setCopiedParticipantId] = useState<string | null>(
     null
   );
+
+  // Estado del Link General de Invitación
+  const [inviteEnabled, setInviteEnabled] = useState<boolean>(
+    group.invite_enabled !== false
+  );
+  const [togglingInvite, setTogglingInvite] = useState(false);
 
   // Estado formulario agregar participante
   const [newName, setNewName] = useState("");
@@ -68,6 +82,11 @@ export function AdminDashboardClient({
   const [editName, setEditName] = useState("");
   const [editPhone, setEditPhone] = useState("");
   const [savingParticipant, setSavingParticipant] = useState(false);
+
+  // Estado desplegable para ver datos y lista de deseos de un integrante
+  const [expandedWishlistId, setExpandedWishlistId] = useState<string | null>(
+    null
+  );
 
   // Estado edición de datos del grupo
   const [editingGroup, setEditingGroup] = useState(false);
@@ -108,6 +127,9 @@ export function AdminDashboardClient({
   };
 
   const adminUrl = `${getOrigin()}/admin/${adminToken}`;
+  const inviteUrl = group.invite_token
+    ? `${getOrigin()}/unirse/${group.invite_token}`
+    : null;
 
   const getParticipantUrl = (pToken: string) => {
     return `${getOrigin()}/p/${pToken}`;
@@ -123,6 +145,17 @@ export function AdminDashboardClient({
     }
   };
 
+  const handleCopyInviteLink = async () => {
+    if (!inviteUrl) return;
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      setCopiedInvite(true);
+      setTimeout(() => setCopiedInvite(false), 3000);
+    } catch {
+      // ignore
+    }
+  };
+
   const handleCopyParticipantLink = async (p: ParticipantAdminView) => {
     try {
       await navigator.clipboard.writeText(getParticipantUrl(p.token));
@@ -130,6 +163,24 @@ export function AdminDashboardClient({
       setTimeout(() => setCopiedParticipantId(null), 2500);
     } catch {
       // ignore
+    }
+  };
+
+  const handleToggleInviteLink = async (checked: boolean) => {
+    setTogglingInvite(true);
+    setFeedback(null);
+    try {
+      const res = await toggleInviteLinkAction(adminToken, checked);
+      if (res.ok) {
+        setInviteEnabled(checked);
+      } else {
+        setFeedback({
+          type: "error",
+          text: res.error || "No se pudo cambiar el estado del link.",
+        });
+      }
+    } finally {
+      setTogglingInvite(false);
     }
   };
 
@@ -261,11 +312,12 @@ export function AdminDashboardClient({
       } else {
         setShowDrawConfirm(false);
         setRedrawNotice(false);
+        setInviteEnabled(false); // El sorteo cierra automáticamente el link general
         setAssignments(null);
         setSpoilerStep(0);
         setFeedback({
           type: "success",
-          text: "🎁 ¡Sorteo realizado con éxito! Ya puedes enviar a cada participante su link personal por WhatsApp.",
+          text: "🎁 ¡Sorteo realizado con éxito! El link general de inscripción se cerró automáticamente. Ya puedes enviar a cada participante su link personal por WhatsApp.",
         });
       }
     } finally {
@@ -316,7 +368,17 @@ export function AdminDashboardClient({
 
   const isDrawn = group.status === "drawn";
   const canDraw = participants.length >= 3;
-  const viewedCount = participants.filter((p) => Boolean(p.viewed_at)).length;
+
+  // Contadores de seguimiento
+  const openedLinkCount = participants.filter((p) =>
+    Boolean(p.link_opened_at)
+  ).length;
+  const completedProfileCount = participants.filter((p) =>
+    Boolean(p.profile_completed_at)
+  ).length;
+  const viewedDrawCount = participants.filter((p) =>
+    Boolean(p.viewed_at)
+  ).length;
 
   return (
     <div className="space-y-6 pb-8">
@@ -504,6 +566,109 @@ export function AdminDashboardClient({
         </div>
       </div>
 
+      {/* NUEVA SECCIÓN: Link General de Invitación para que los integrantes se inscriban solos */}
+      {inviteUrl && (
+        <div className="rounded-3xl border border-emerald-400/40 bg-gradient-to-b from-emerald-950/95 to-black/60 p-5 shadow-xl backdrop-blur-md">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-emerald-400/20 text-emerald-300">
+                <Link2 className="h-5 w-5" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="font-display text-lg font-bold text-white">
+                    Link General de Invitación al Grupo
+                  </h2>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ${
+                      inviteEnabled
+                        ? "bg-emerald-500/25 text-emerald-300"
+                        : "bg-red-500/25 text-red-300"
+                    }`}
+                  >
+                    {inviteEnabled ? "Abierto" : "Cerrado"}
+                  </span>
+                </div>
+                <p className="text-xs text-amber-100/80">
+                  Compártelo en tu grupo de WhatsApp para que cada integrante
+                  ingrese su nombre, teléfono y lista de deseos por su cuenta.
+                </p>
+              </div>
+            </div>
+
+            {/* Interruptor para abrir/cerrar link de invitación manualmente */}
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold text-amber-200/80">
+                {inviteEnabled ? "Permitir inscripciones" : "Link cerrado"}
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={inviteEnabled}
+                disabled={togglingInvite}
+                onClick={() => handleToggleInviteLink(!inviteEnabled)}
+                className={`relative inline-flex h-7 shrink-0 cursor-pointer items-center rounded-full p-1 transition-colors ${
+                  inviteEnabled ? "bg-emerald-400" : "bg-white/20"
+                }`}
+                style={{ width: "52px" }}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-emerald-950 shadow transition-transform ${
+                    inviteEnabled ? "translate-x-6" : "translate-x-0"
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+
+          {inviteEnabled ? (
+            <div className="mt-4 space-y-3">
+              <div className="break-all rounded-xl border border-white/15 bg-black/40 p-3 font-mono text-xs text-emerald-200 select-all">
+                {inviteUrl}
+              </div>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <a
+                  href={buildGroupInviteWhatsAppLink({
+                    groupName: group.name,
+                    inviteUrl,
+                  })}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center justify-center gap-2 rounded-xl bg-[#25D366] px-4 py-3 text-xs font-extrabold text-emerald-950 shadow-md transition hover:brightness-105"
+                >
+                  <MessageCircle className="h-4 w-4 fill-emerald-950" />
+                  Compartir invitación por WhatsApp
+                </a>
+                <button
+                  type="button"
+                  onClick={handleCopyInviteLink}
+                  className="flex items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-xs font-extrabold text-white transition hover:bg-white/20"
+                >
+                  {copiedInvite ? (
+                    <>
+                      <Check className="h-4 w-4 text-emerald-300" />
+                      ¡Link de invitación copiado!
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-4 w-4" />
+                      Copiar link de invitación
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <p className="mt-3 rounded-xl border border-white/10 bg-black/25 p-3 text-xs text-amber-200/75">
+              🔒 El link general de invitación está cerrado (se cierra
+              automáticamente al realizar el sorteo). Puedes volver a abrirlo
+              con el interruptor de arriba si necesitas que alguien más se
+              inscriba.
+            </p>
+          )}
+        </div>
+      )}
+
       {/* Aviso si se agregó o eliminó participante después del sorteo */}
       {(redrawNotice || group.needs_redraw) && (
         <div className="animate-popIn rounded-2xl border-2 border-amber-400 bg-amber-950/90 p-4 shadow-xl">
@@ -541,41 +706,65 @@ export function AdminDashboardClient({
         </div>
       )}
 
-      {/* Sección Participantes */}
+      {/* Sección Participantes y Seguimiento en Tiempo Real */}
       <div className="rounded-3xl border border-white/15 bg-gradient-to-b from-emerald-950/90 to-red-950/90 p-5 shadow-2xl backdrop-blur-md">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-4">
-          <div>
-            <h2 className="font-display text-xl font-bold text-white">
-              Participantes ({participants.length})
-            </h2>
-            <p className="text-xs text-amber-200/80">
-              Mínimo 3 participantes para sortear. Puedes incluirte a ti mismo.
-            </p>
+        <div className="border-b border-white/10 pb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-xl font-bold text-white">
+                Integrantes ({participants.length})
+              </h2>
+              <p className="text-xs text-amber-200/80">
+                Mínimo 3 participantes para sortear. Agrega cupos individuales o
+                comparte el link de invitación.
+              </p>
+            </div>
           </div>
-          {isDrawn && (
-            <span className="rounded-full border border-emerald-400/40 bg-emerald-500/20 px-3 py-1 text-xs font-extrabold text-emerald-200">
-              👀 {viewedCount} de {participants.length} ya vieron su amigo
-            </span>
+
+          {/* Resumen de los 3 estados de seguimiento */}
+          {participants.length > 0 && (
+            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+              <div className="rounded-xl border border-white/10 bg-black/30 p-2.5 text-xs">
+                <p className="text-amber-200/70">1. Abrieron su link</p>
+                <p className="mt-0.5 text-sm font-extrabold text-white">
+                  {openedLinkCount} / {participants.length}
+                </p>
+              </div>
+              <div className="rounded-xl border border-white/10 bg-black/30 p-2.5 text-xs">
+                <p className="text-amber-200/70">2. Datos y deseos listos</p>
+                <p className="mt-0.5 text-sm font-extrabold text-emerald-300">
+                  {completedProfileCount} / {participants.length}
+                </p>
+              </div>
+              {isDrawn && (
+                <div className="col-span-2 rounded-xl border border-white/10 bg-black/30 p-2.5 text-xs sm:col-span-1">
+                  <p className="text-amber-200/70">3. Vieron su amigo secreto</p>
+                  <p className="mt-0.5 text-sm font-extrabold text-amber-300">
+                    {viewedDrawCount} / {participants.length}
+                  </p>
+                </div>
+              )}
+            </div>
           )}
         </div>
 
-        {/* Formulario agregar participante */}
+        {/* Formulario agregar participante manual / cupo individual */}
         <form
           onSubmit={handleAddParticipant}
           className="mt-4 rounded-2xl border border-white/15 bg-black/25 p-3.5"
         >
           <p className="mb-2.5 flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-amber-300">
             <UserPlus className="h-4 w-4" />
-            Agregar participante
+            Crear link individual para un integrante
           </p>
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
             <input
               type="text"
               required
-              placeholder="Nombre (obligatorio, ej: Matías)"
+              placeholder="Nombre o cupo (ej: Matías o Integrante 1)"
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
-              className=" rounded-xl border border-white/20 bg-black/40 px-3.5 py-3 text-sm text-white placeholder:text-white/40 focus:border-amber-400 focus:outline-none sm:col-span-5"
+              className="rounded-xl border border-white/20 bg-black/40 px-3.5 py-3 text-sm text-white placeholder:text-white/40 focus:border-amber-400 focus:outline-none sm:col-span-5"
             />
             <input
               type="tel"
@@ -595,24 +784,35 @@ export function AdminDashboardClient({
           </div>
         </form>
 
-        {/* Lista de participantes */}
+        {/* Lista de participantes con sus 3 estados, ver deseos y compartir link */}
         <div className="mt-4 space-y-3">
           {participants.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-white/20 p-6 text-center text-sm text-amber-100/70">
-              Aún no hay participantes en el grupo. ¡Agrega al menos 3 personas
-              arriba!
+              Aún no hay integrantes en el grupo. Agrega al menos 3 personas
+              arriba o comparte el Link General de Invitación.
             </div>
           ) : (
             participants.map((p, index) => {
               const personalUrl = getParticipantUrl(p.token);
-              const waUrl = buildWhatsAppLink({
-                participantName: p.name,
-                groupName: group.name,
-                personalUrl,
-                phone: p.phone,
-              });
+              const waUrl = isDrawn
+                ? buildWhatsAppLink({
+                    participantName: p.name,
+                    groupName: group.name,
+                    personalUrl,
+                    phone: p.phone,
+                  })
+                : buildPreDrawParticipantWhatsAppLink({
+                    participantName: p.name,
+                    groupName: group.name,
+                    personalUrl,
+                    phone: p.phone,
+                  });
+
               const isEditing = editingId === p.id;
-              const hasViewed = Boolean(p.viewed_at);
+              const hasOpenedLink = Boolean(p.link_opened_at);
+              const hasCompletedData = Boolean(p.profile_completed_at);
+              const hasViewedDraw = Boolean(p.viewed_at);
+              const isWishlistOpen = expandedWishlistId === p.id;
 
               return (
                 <div
@@ -669,11 +869,11 @@ export function AdminDashboardClient({
                               {p.name}
                             </h3>
                             <div className="flex flex-wrap items-center gap-2 text-xs text-amber-200/75">
-                              {p.phone && <span>📱 {p.phone}</span>}
-                              {p.wishlist_count > 0 && (
-                                <span className="inline-flex items-center gap-1 text-emerald-300">
-                                  <Gift className="h-3 w-3" />
-                                  {p.wishlist_count} deseo(s)
+                              {p.phone ? (
+                                <span>📱 {p.phone}</span>
+                              ) : (
+                                <span className="text-white/40">
+                                  Sin teléfono
                                 </span>
                               )}
                             </div>
@@ -700,57 +900,151 @@ export function AdminDashboardClient({
                         </div>
                       </div>
 
-                      {/* Estado y botones de compartir (Después del sorteo) */}
-                      {isDrawn && (
-                        <div className="border-t border-white/10 pt-3">
-                          <div className="mb-2.5 flex items-center justify-between">
-                            <span className="text-xs font-semibold text-amber-200/75">
-                              Estado del link:
+                      {/* 3 Etiquetas de Estado Separadas */}
+                      <div className="flex flex-wrap gap-1.5 border-t border-white/10 pt-2.5">
+                        {/* Estado 1: Abrió el link */}
+                        {hasOpenedLink ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-1 text-[11px] font-extrabold text-emerald-300">
+                            <CheckCircle2 className="h-3 w-3" />
+                            1. Abrió link
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-bold text-amber-200/70">
+                            <Clock className="h-3 w-3" />
+                            1. No ha abierto link
+                          </span>
+                        )}
+
+                        {/* Estado 2: Llenado de datos y lista de deseos */}
+                        {hasCompletedData ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/25 px-2.5 py-1 text-[11px] font-extrabold text-emerald-200">
+                            <CheckCircle2 className="h-3 w-3" />
+                            2. Datos y deseos listos ({p.wishlist_count})
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2.5 py-1 text-[11px] font-bold text-amber-300">
+                            <Clock className="h-3 w-3" />
+                            2. Faltan datos/deseos
+                          </span>
+                        )}
+
+                        {/* Estado 3: Vio su amigo secreto (Después del sorteo) */}
+                        {isDrawn &&
+                          (hasViewedDraw ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/25 px-2.5 py-1 text-[11px] font-extrabold text-amber-200">
+                              <CheckCircle2 className="h-3 w-3" />
+                              3. Ya vio su amigo secreto
                             </span>
-                            {hasViewed ? (
-                              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/25 px-3 py-1 text-xs font-extrabold text-emerald-300">
-                                <CheckCircle2 className="h-3.5 w-3.5" />
-                                Ya vio su amigo secreto
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-red-500/25 px-2.5 py-1 text-[11px] font-extrabold text-red-200">
+                              <Clock className="h-3 w-3" />
+                              3. Pendiente ver sorteo
+                            </span>
+                          ))}
+                      </div>
+
+                      {/* Botón desplegable para que el admin vea los datos y lista de deseos del integrante */}
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedWishlistId(isWishlistOpen ? null : p.id)
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-white/5 px-3 py-1.5 text-xs font-bold text-amber-200 transition hover:bg-white/10"
+                        >
+                          <Gift className="h-3.5 w-3.5 text-amber-400" />
+                          {isWishlistOpen
+                            ? "Ocultar datos y lista de deseos"
+                            : `Ver datos y lista de deseos (${p.wishlist_count})`}
+                          {isWishlistOpen ? (
+                            <ChevronUp className="h-3.5 w-3.5" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+
+                        {isWishlistOpen && (
+                          <div className="mt-2 rounded-xl border border-white/10 bg-black/40 p-3 text-xs">
+                            <div className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-amber-100/80">
+                              <span>
+                                <strong className="text-amber-300">
+                                  Nombre:
+                                </strong>{" "}
+                                {p.name}
                               </span>
+                              <span>
+                                <strong className="text-amber-300">
+                                  WhatsApp:
+                                </strong>{" "}
+                                {p.phone || "No registrado"}
+                              </span>
+                            </div>
+                            <p className="mb-1.5 font-extrabold text-amber-300">
+                              Lista de deseos:
+                            </p>
+                            {p.wishlist.length === 0 ? (
+                              <p className="italic text-white/50">
+                                Aún no ha guardado deseos en su lista.
+                              </p>
                             ) : (
-                              <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/20 px-3 py-1 text-xs font-extrabold text-amber-300">
-                                <Clock className="h-3.5 w-3.5" />
-                                Pendiente
-                              </span>
+                              <ul className="space-y-1.5">
+                                {p.wishlist.map((item, i) => (
+                                  <li
+                                    key={item.id || i}
+                                    className="flex items-center justify-between gap-2 rounded-lg bg-white/5 px-2.5 py-1.5 text-white"
+                                  >
+                                    <span>🎁 {item.title}</span>
+                                    {item.url && (
+                                      <a
+                                        href={item.url}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex shrink-0 items-center gap-1 text-amber-300 underline hover:text-amber-200"
+                                      >
+                                        Link
+                                        <ExternalLink className="h-3 w-3" />
+                                      </a>
+                                    )}
+                                  </li>
+                                ))}
+                              </ul>
                             )}
                           </div>
+                        )}
+                      </div>
 
-                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                            <a
-                              href={waUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="flex items-center justify-center gap-2 rounded-xl bg-[#25D366] px-4 py-3 text-xs font-extrabold text-emerald-950 shadow-md transition hover:brightness-105 active:scale-[0.99]"
-                            >
-                              <MessageCircle className="h-4 w-4 fill-emerald-950" />
-                              Enviar por WhatsApp
-                            </a>
+                      {/* Botones para compartir el link personal (disponibles tanto ANTES como DESPUÉS del sorteo) */}
+                      <div className="grid grid-cols-1 gap-2 border-t border-white/10 pt-3 sm:grid-cols-2">
+                        <a
+                          href={waUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-center justify-center gap-2 rounded-xl bg-[#25D366] px-4 py-2.5 text-xs font-extrabold text-emerald-950 shadow-md transition hover:brightness-105 active:scale-[0.99]"
+                        >
+                          <MessageCircle className="h-4 w-4 fill-emerald-950" />
+                          {isDrawn
+                            ? "Enviar sorteo por WhatsApp"
+                            : "Enviar link para llenar datos"}
+                        </a>
 
-                            <button
-                              type="button"
-                              onClick={() => handleCopyParticipantLink(p)}
-                              className="flex items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-xs font-extrabold text-white transition hover:bg-white/20 active:scale-[0.99]"
-                            >
-                              {copiedParticipantId === p.id ? (
-                                <>
-                                  <Check className="h-4 w-4 text-emerald-300" />
-                                  ¡Link copiado!
-                                </>
-                              ) : (
-                                <>
-                                  <Copy className="h-4 w-4" />
-                                  Copiar link
-                                </>
-                              )}
-                            </button>
-                          </div>
-                        </div>
-                      )}
+                        <button
+                          type="button"
+                          onClick={() => handleCopyParticipantLink(p)}
+                          className="flex items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 text-xs font-extrabold text-white transition hover:bg-white/20 active:scale-[0.99]"
+                        >
+                          {copiedParticipantId === p.id ? (
+                            <>
+                              <Check className="h-4 w-4 text-emerald-300" />
+                              ¡Link personal copiado!
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-4 w-4" />
+                              Copiar link personal
+                            </>
+                          )}
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -795,7 +1089,7 @@ export function AdminDashboardClient({
                   <p className="mt-1 text-xs leading-relaxed text-amber-100/90">
                     {isDrawn
                       ? "Advertencia importante: Los links personales de cada participante siguen siendo exactamente los mismos, pero las asignaciones cambiarán por completo y el estado 'Ya vio / Pendiente' se reiniciará."
-                      : `Se asignará un amigo secreto al azar entre los ${participants.length} participantes usando el algoritmo de Sattolo (nadie se regala a sí mismo).`}
+                      : `Se asignará un amigo secreto al azar entre los ${participants.length} participantes (${completedProfileCount} con lista de deseos completada) y se cerrará el link general de invitación.`}
                   </p>
                 </div>
               </div>
@@ -846,7 +1140,7 @@ export function AdminDashboardClient({
               aria-checked={allowView}
               disabled={togglingAllow}
               onClick={() => handleToggleAllowView(!allowView)}
-              className={`relative inline-flex h-7 w-13 shrink-0 cursor-pointer items-center rounded-full p-1 transition-colors ${
+              className={`relative inline-flex h-7 shrink-0 cursor-pointer items-center rounded-full p-1 transition-colors ${
                 allowView ? "bg-amber-400" : "bg-white/20"
               }`}
               style={{ width: "52px" }}

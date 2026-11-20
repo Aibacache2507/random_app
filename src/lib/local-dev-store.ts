@@ -7,6 +7,8 @@ import { GroupData, WishlistItem } from "./types";
 
 export interface LocalGroupRow extends GroupData {
   admin_token: string;
+  invite_token: string;
+  invite_enabled: boolean;
 }
 
 export interface LocalParticipantRow {
@@ -16,6 +18,8 @@ export interface LocalParticipantRow {
   phone: string | null;
   token: string;
   wishlist: WishlistItem[];
+  link_opened_at: string | null;
+  profile_completed_at: string | null;
   viewed_at: string | null;
   created_at: string;
 }

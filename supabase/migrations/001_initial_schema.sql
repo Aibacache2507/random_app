@@ -17,12 +17,19 @@ CREATE TABLE IF NOT EXISTS public.groups (
   event_place TEXT NULL,
   notes TEXT NULL,
   admin_token TEXT NOT NULL UNIQUE CHECK (char_length(admin_token) >= 32),
+  invite_token TEXT NULL UNIQUE CHECK (invite_token IS NULL OR char_length(invite_token) >= 32),
+  invite_enabled BOOLEAN NOT NULL DEFAULT TRUE,
   allow_admin_view BOOLEAN NOT NULL DEFAULT FALSE,
   status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'drawn')),
   drawn_at TIMESTAMPTZ NULL,
   needs_redraw BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Si la tabla groups ya existía antes de esta actualización, agregamos las columnas nuevas:
+ALTER TABLE public.groups ADD COLUMN IF NOT EXISTS invite_token TEXT UNIQUE;
+ALTER TABLE public.groups ADD COLUMN IF NOT EXISTS invite_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE public.groups ADD COLUMN IF NOT EXISTS needs_redraw BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- 2. Tabla de Participantes (participants)
 CREATE TABLE IF NOT EXISTS public.participants (
@@ -32,9 +39,15 @@ CREATE TABLE IF NOT EXISTS public.participants (
   phone TEXT NULL,
   token TEXT NOT NULL UNIQUE CHECK (char_length(token) >= 32),
   wishlist JSONB NOT NULL DEFAULT '[]'::jsonb,
+  link_opened_at TIMESTAMPTZ NULL,
+  profile_completed_at TIMESTAMPTZ NULL,
   viewed_at TIMESTAMPTZ NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Si la tabla participants ya existía antes, agregamos las columnas nuevas de seguimiento:
+ALTER TABLE public.participants ADD COLUMN IF NOT EXISTS link_opened_at TIMESTAMPTZ NULL;
+ALTER TABLE public.participants ADD COLUMN IF NOT EXISTS profile_completed_at TIMESTAMPTZ NULL;
 
 -- 3. Tabla de Asignaciones del Sorteo (assignments)
 CREATE TABLE IF NOT EXISTS public.assignments (
@@ -50,6 +63,7 @@ CREATE TABLE IF NOT EXISTS public.assignments (
 
 -- Índices para búsquedas rápidas por token y claves foráneas
 CREATE INDEX IF NOT EXISTS idx_groups_admin_token ON public.groups(admin_token);
+CREATE INDEX IF NOT EXISTS idx_groups_invite_token ON public.groups(invite_token);
 CREATE INDEX IF NOT EXISTS idx_participants_token ON public.participants(token);
 CREATE INDEX IF NOT EXISTS idx_participants_group_id ON public.participants(group_id);
 CREATE INDEX IF NOT EXISTS idx_assignments_group_id ON public.assignments(group_id);
