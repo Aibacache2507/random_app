@@ -16,23 +16,23 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
-    default: "Amigo Secreto Chile 🎁 | Sorteo Gratis por WhatsApp",
+    default: "Amigo Secreto 🎁 | Sorteo Gratis por WhatsApp",
     template: "%s | Amigo Secreto 🎁",
   },
   description:
-    "Organiza tu Amigo Secreto en segundos sin registrarte. Presupuesto en pesos chilenos ($ CLP), listas de deseos y envío directo por WhatsApp.",
+    "Organiza tu Amigo Secreto en segundos sin registrarte. Presupuesto, listas de deseos y envío directo por WhatsApp.",
   openGraph: {
     type: "website",
     locale: "es_CL",
     url: siteUrl,
-    siteName: "Amigo Secreto Chile 🎁",
+    siteName: "Amigo Secreto 🎁",
     title: "🎁 ¡Organiza o descubre tu Amigo Secreto!",
     description:
       "Sorteo navideño gratis y sin cuentas. Abre tu link secreto para descubrir a quién le regalas y armar tu lista de deseos.",
   },
   twitter: {
     card: "summary_large_image",
-    title: "Amigo Secreto Chile 🎁 | Sorteo por WhatsApp",
+    title: "Amigo Secreto 🎁 | Sorteo por WhatsApp",
     description:
       "Crea tu grupo de Amigo Secreto sin registrarte y envía los links secretos por WhatsApp.",
   },
@@ -53,7 +53,7 @@ export default function RootLayout({
           </main>
           <footer className="relative z-10 border-t border-white/10 bg-black/20 py-4 text-center text-xs text-amber-100/70">
             <p>
-              🎄 <strong>Amigo Secreto Chile</strong> • 100% gratis, sin cuentas
+              🎄 <strong>Amigo Secreto</strong> • 100% gratis, sin cuentas
               ni anuncios
             </p>
           </footer>

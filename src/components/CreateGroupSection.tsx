@@ -186,7 +186,7 @@ export function CreateGroupSection() {
           </div>
 
           <span className="inline-block rounded-full border border-amber-300/40 bg-amber-400/15 px-3.5 py-1 text-xs font-extrabold uppercase tracking-wider text-amber-200">
-            🎄 Edición Chile • Sin Registro
+            🎄 Gratis • Sin Registro
           </span>
 
           <h1 className="mt-3 font-display text-3xl font-bold leading-tight text-white sm:text-4xl">
