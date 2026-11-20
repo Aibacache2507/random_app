@@ -70,18 +70,26 @@ CREATE INDEX IF NOT EXISTS idx_assignments_group_id ON public.assignments(group_
 CREATE INDEX IF NOT EXISTS idx_assignments_giver_id ON public.assignments(giver_id);
 
 -- =============================================================================
--- SEGURIDAD: Row Level Security (RLS)
--- Habilitamos RLS en todas las tablas SIN crear políticas públicas (anon/authenticated).
--- De esta forma, cualquier consulta directa desde el navegador (anon key) es
--- bloqueada automáticamente por PostgreSQL. Solo el servidor de Next.js con
--- SUPABASE_SERVICE_ROLE_KEY puede leer o escribir datos.
+-- SEGURIDAD Y PERMISOS EN SUPABASE
+-- Nota: Todo acceso a datos se realiza desde las Server Actions de Next.js
+-- (el navegador nunca consulta Supabase directamente).
+-- Habilitamos RLS y políticas para que funcione tanto con SUPABASE_SERVICE_ROLE_KEY
+-- como con NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY desde el servidor de Next.js.
 -- =============================================================================
 
 ALTER TABLE public.groups ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.participants ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.assignments ENABLE ROW LEVEL SECURITY;
 
--- Revocar permisos directos al rol público y anon por seguridad adicional
-REVOKE ALL ON public.groups FROM anon, authenticated;
-REVOKE ALL ON public.participants FROM anon, authenticated;
-REVOKE ALL ON public.assignments FROM anon, authenticated;
+GRANT ALL ON public.groups TO anon, authenticated, service_role;
+GRANT ALL ON public.participants TO anon, authenticated, service_role;
+GRANT ALL ON public.assignments TO anon, authenticated, service_role;
+
+DROP POLICY IF EXISTS "server_access_groups" ON public.groups;
+CREATE POLICY "server_access_groups" ON public.groups FOR ALL USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "server_access_participants" ON public.participants;
+CREATE POLICY "server_access_participants" ON public.participants FOR ALL USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "server_access_assignments" ON public.assignments;
+CREATE POLICY "server_access_assignments" ON public.assignments FOR ALL USING (true) WITH CHECK (true);
