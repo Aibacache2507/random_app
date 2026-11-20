@@ -8,12 +8,13 @@ export default function HomePage() {
   return (
     <div className="space-y-6">
       {!configured && (
-        <div className="rounded-2xl border-2 border-amber-400/80 bg-amber-950/80 p-4 text-xs text-amber-100 shadow-lg">
+        <div className="rounded-2xl border border-amber-400/60 bg-amber-950/75 p-3.5 text-xs text-amber-100 shadow-lg">
           <p className="font-extrabold text-amber-300">
-            ⚙️ Configuración pendiente de Supabase
+            🧪 Modo de Prueba Local Activo
           </p>
-          <p className="mt-1 leading-relaxed">
-            Para guardar grupos y participantes, configura{" "}
+          <p className="mt-1 leading-relaxed text-amber-100/90">
+            Puedes crear grupos, agregar 5 participantes, sortear y abrir cada
+            link personal ahora mismo. Cuando despliegues en Vercel, configura{" "}
             <code className="rounded bg-black/40 px-1.5 py-0.5 text-amber-200">
               SUPABASE_URL
             </code>{" "}
@@ -21,15 +22,7 @@ export default function HomePage() {
             <code className="rounded bg-black/40 px-1.5 py-0.5 text-amber-200">
               SUPABASE_SERVICE_ROLE_KEY
             </code>{" "}
-            en tu archivo{" "}
-            <code className="rounded bg-black/40 px-1.5 py-0.5 text-amber-200">
-              .env.local
-            </code>{" "}
-            o en Vercel siguiendo el archivo{" "}
-            <code className="rounded bg-black/40 px-1.5 py-0.5 text-amber-200">
-              README.md
-            </code>
-            .
+            para usar tu base de datos PostgreSQL de Supabase.
           </p>
         </div>
       )}

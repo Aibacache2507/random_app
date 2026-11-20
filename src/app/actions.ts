@@ -1,8 +1,13 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase-admin";
 import { generateSecureToken, generateSattoloAssignments } from "@/lib/sattolo";
+import {
+  newUuid,
+  readLocalDb,
+  writeLocalDb,
+} from "@/lib/local-dev-store";
 import {
   AdminDashboardPayload,
   AssignmentPairView,
@@ -40,6 +45,50 @@ export async function createGroupAction(input: {
     }
 
     const adminToken = generateSecureToken(24); // 48 hex chars
+
+    // Modo Local sin Supabase configurado (para pruebas locales inmediatas)
+    if (!isSupabaseConfigured()) {
+      const db = await readLocalDb();
+      const groupId = newUuid();
+      const nowIso = new Date().toISOString();
+
+      db.groups.push({
+        id: groupId,
+        name: cleanName,
+        budget_amount: Math.round(budget),
+        currency: "CLP",
+        event_date: input.eventDate?.trim() || null,
+        event_place: input.eventPlace?.trim() || null,
+        notes: input.notes?.trim() || null,
+        admin_token: adminToken,
+        allow_admin_view: false,
+        status: "draft",
+        drawn_at: null,
+        needs_redraw: false,
+        created_at: nowIso,
+      });
+
+      const orgName = input.organizerName?.trim();
+      if (orgName) {
+        db.participants.push({
+          id: newUuid(),
+          group_id: groupId,
+          name: orgName,
+          phone: input.organizerPhone?.trim() || null,
+          token: generateSecureToken(24),
+          wishlist: [],
+          viewed_at: null,
+          created_at: nowIso,
+        });
+      }
+
+      await writeLocalDb(db);
+      return {
+        ok: true,
+        data: { adminToken, groupName: cleanName },
+      };
+    }
+
     const supabase = getSupabaseAdmin();
 
     const { data: group, error: groupErr } = await supabase
@@ -66,7 +115,6 @@ export async function createGroupAction(input: {
       };
     }
 
-    // Si el organizador quiso agregarse de inmediato al crear el grupo
     const orgName = input.organizerName?.trim();
     if (orgName) {
       const participantToken = generateSecureToken(24);
@@ -107,6 +155,30 @@ export async function getAdminDashboardData(
 ): Promise<AdminDashboardPayload | null> {
   if (!adminToken || adminToken.length < 32) return null;
 
+  if (!isSupabaseConfigured()) {
+    const db = await readLocalDb();
+    const group = db.groups.find((g) => g.admin_token === adminToken);
+    if (!group) return null;
+
+    const participants = db.participants
+      .filter((p) => p.group_id === group.id)
+      .sort((a, b) => a.created_at.localeCompare(b.created_at));
+
+    return {
+      group,
+      adminToken,
+      participants: participants.map((p) => ({
+        id: p.id,
+        name: p.name,
+        phone: p.phone,
+        token: p.token,
+        viewed_at: p.viewed_at,
+        wishlist_count: Array.isArray(p.wishlist) ? p.wishlist.length : 0,
+        created_at: p.created_at,
+      })),
+    };
+  }
+
   const supabase = getSupabaseAdmin();
 
   const { data: group, error: groupErr } = await supabase
@@ -118,7 +190,6 @@ export async function getAdminDashboardData(
     .single();
 
   if (groupErr || !group) {
-    // Fallback por si el usuario no corrió la columna opcional needs_redraw
     const { data: fallbackGroup, error: fallbackErr } = await supabase
       .from("groups")
       .select(
@@ -193,6 +264,22 @@ export async function updateGroupDetailsAction(
       return { ok: false, error: "El nombre del grupo es obligatorio." };
     }
 
+    if (!isSupabaseConfigured()) {
+      const db = await readLocalDb();
+      const group = db.groups.find((g) => g.admin_token === adminToken);
+      if (!group) return { ok: false, error: "Grupo no encontrado." };
+
+      group.name = cleanName;
+      group.budget_amount = Math.max(0, Math.round(Number(input.budgetAmount) || 0));
+      group.event_date = input.eventDate?.trim() || null;
+      group.event_place = input.eventPlace?.trim() || null;
+      group.notes = input.notes?.trim() || null;
+
+      await writeLocalDb(db);
+      revalidatePath(`/admin/${adminToken}`);
+      return { ok: true };
+    }
+
     const supabase = getSupabaseAdmin();
     const { data: group } = await supabase
       .from("groups")
@@ -242,6 +329,43 @@ export async function addParticipantAction(
       return { ok: false, error: "El nombre del participante es obligatorio." };
     }
 
+    if (!isSupabaseConfigured()) {
+      const db = await readLocalDb();
+      const group = db.groups.find((g) => g.admin_token === adminToken);
+      if (!group) return { ok: false, error: "Grupo no encontrado." };
+
+      const existing = db.participants.filter((p) => p.group_id === group.id);
+      const duplicate = existing.some(
+        (p) => p.name.trim().toLowerCase() === cleanName.toLowerCase()
+      );
+      if (duplicate) {
+        return {
+          ok: false,
+          error: `Ya existe un participante llamado "${cleanName}" en este grupo.`,
+        };
+      }
+
+      db.participants.push({
+        id: newUuid(),
+        group_id: group.id,
+        name: cleanName,
+        phone: input.phone?.trim() || null,
+        token: generateSecureToken(24),
+        wishlist: [],
+        viewed_at: null,
+        created_at: new Date().toISOString(),
+      });
+
+      const addedAfterDraw = group.status === "drawn";
+      if (addedAfterDraw) {
+        group.needs_redraw = true;
+      }
+
+      await writeLocalDb(db);
+      revalidatePath(`/admin/${adminToken}`);
+      return { ok: true, data: { addedAfterDraw } };
+    }
+
     const supabase = getSupabaseAdmin();
     const { data: group } = await supabase
       .from("groups")
@@ -253,7 +377,6 @@ export async function addParticipantAction(
       return { ok: false, error: "Grupo no encontrado." };
     }
 
-    // Verificar que no exista otro participante con exactamente el mismo nombre (case-insensitive)
     const { data: existing } = await supabase
       .from("participants")
       .select("id, name")
@@ -284,7 +407,6 @@ export async function addParticipantAction(
 
     const addedAfterDraw = group.status === "drawn";
     if (addedAfterDraw) {
-      // Marcar que el grupo necesita volver a sortearse
       await supabase
         .from("groups")
         .update({ needs_redraw: true })
@@ -313,6 +435,23 @@ export async function updateParticipantAction(
     const cleanName = input.name?.trim();
     if (!cleanName) {
       return { ok: false, error: "El nombre no puede estar vacío." };
+    }
+
+    if (!isSupabaseConfigured()) {
+      const db = await readLocalDb();
+      const group = db.groups.find((g) => g.admin_token === adminToken);
+      if (!group) return { ok: false, error: "Grupo no encontrado." };
+
+      const p = db.participants.find(
+        (item) => item.id === participantId && item.group_id === group.id
+      );
+      if (!p) return { ok: false, error: "Participante no encontrado." };
+
+      p.name = cleanName;
+      p.phone = input.phone?.trim() || null;
+      await writeLocalDb(db);
+      revalidatePath(`/admin/${adminToken}`);
+      return { ok: true };
     }
 
     const supabase = getSupabaseAdmin();
@@ -357,6 +496,26 @@ export async function deleteParticipantAction(
   participantId: string
 ): Promise<ActionResponse<{ deletedAfterDraw: boolean }>> {
   try {
+    if (!isSupabaseConfigured()) {
+      const db = await readLocalDb();
+      const group = db.groups.find((g) => g.admin_token === adminToken);
+      if (!group) return { ok: false, error: "Grupo no encontrado." };
+
+      db.participants = db.participants.filter(
+        (p) => !(p.id === participantId && p.group_id === group.id)
+      );
+
+      const deletedAfterDraw = group.status === "drawn";
+      if (deletedAfterDraw) {
+        db.assignments = db.assignments.filter((a) => a.group_id !== group.id);
+        group.needs_redraw = true;
+      }
+
+      await writeLocalDb(db);
+      revalidatePath(`/admin/${adminToken}`);
+      return { ok: true, data: { deletedAfterDraw } };
+    }
+
     const supabase = getSupabaseAdmin();
     const { data: group } = await supabase
       .from("groups")
@@ -380,8 +539,6 @@ export async function deleteParticipantAction(
 
     const deletedAfterDraw = group.status === "drawn";
     if (deletedAfterDraw) {
-      // Al eliminar un participante tras el sorteo, la cadena de asignaciones queda incompleta,
-      // por lo que limpiamos las asignaciones actuales y avisamos que hay que volver a sortear.
       await supabase.from("assignments").delete().eq("group_id", group.id);
       await supabase
         .from("groups")
@@ -406,6 +563,51 @@ export async function performDrawAction(
   adminToken: string
 ): Promise<ActionResponse> {
   try {
+    if (!isSupabaseConfigured()) {
+      const db = await readLocalDb();
+      const group = db.groups.find((g) => g.admin_token === adminToken);
+      if (!group) return { ok: false, error: "Grupo no encontrado." };
+
+      const participants = db.participants
+        .filter((p) => p.group_id === group.id)
+        .sort((a, b) => a.created_at.localeCompare(b.created_at));
+
+      if (participants.length < 3) {
+        return {
+          ok: false,
+          error: "Se necesitan al menos 3 participantes para realizar el sorteo.",
+        };
+      }
+
+      const pairs = generateSattoloAssignments(participants.map((p) => p.id));
+      const nowIso = new Date().toISOString();
+
+      db.assignments = db.assignments.filter((a) => a.group_id !== group.id);
+      for (const pair of pairs) {
+        db.assignments.push({
+          id: newUuid(),
+          group_id: group.id,
+          giver_id: pair.giverId,
+          receiver_id: pair.receiverId,
+          created_at: nowIso,
+        });
+      }
+
+      for (const p of db.participants) {
+        if (p.group_id === group.id) {
+          p.viewed_at = null;
+        }
+      }
+
+      group.status = "drawn";
+      group.drawn_at = nowIso;
+      group.needs_redraw = false;
+
+      await writeLocalDb(db);
+      revalidatePath(`/admin/${adminToken}`);
+      return { ok: true };
+    }
+
     const supabase = getSupabaseAdmin();
     const { data: group } = await supabase
       .from("groups")
@@ -434,11 +636,9 @@ export async function performDrawAction(
       };
     }
 
-    // Ejecutar algoritmo de Sattolo en el servidor con crypto.randomInt
     const participantIds = participants.map((p) => p.id);
     const pairs = generateSattoloAssignments(participantIds);
 
-    // 1. Borrar asignaciones previas si existían
     const { error: delErr } = await supabase
       .from("assignments")
       .delete()
@@ -448,7 +648,6 @@ export async function performDrawAction(
       return { ok: false, error: "Error al preparar el nuevo sorteo." };
     }
 
-    // 2. Insertar las nuevas asignaciones
     const rowsToInsert = pairs.map((pair) => ({
       group_id: group.id,
       giver_id: pair.giverId,
@@ -464,13 +663,11 @@ export async function performDrawAction(
       return { ok: false, error: "No se pudieron guardar las asignaciones del sorteo." };
     }
 
-    // 3. Reiniciar viewed_at de todos los participantes para saber quién ya vio el nuevo sorteo
     await supabase
       .from("participants")
       .update({ viewed_at: null })
       .eq("group_id", group.id);
 
-    // 4. Actualizar estado del grupo a 'drawn'
     const nowIso = new Date().toISOString();
     const { error: updErr } = await supabase
       .from("groups")
@@ -482,7 +679,6 @@ export async function performDrawAction(
       .eq("id", group.id);
 
     if (updErr) {
-      // Fallback sin needs_redraw si la columna no existe
       await supabase
         .from("groups")
         .update({
@@ -511,6 +707,16 @@ export async function toggleAllowAdminViewAction(
   allow: boolean
 ): Promise<ActionResponse> {
   try {
+    if (!isSupabaseConfigured()) {
+      const db = await readLocalDb();
+      const group = db.groups.find((g) => g.admin_token === adminToken);
+      if (!group) return { ok: false, error: "Grupo no encontrado." };
+      group.allow_admin_view = Boolean(allow);
+      await writeLocalDb(db);
+      revalidatePath(`/admin/${adminToken}`);
+      return { ok: true };
+    }
+
     const supabase = getSupabaseAdmin();
     const { data: group } = await supabase
       .from("groups")
@@ -549,6 +755,37 @@ export async function getAdminAssignmentsAction(
   adminToken: string
 ): Promise<ActionResponse<AssignmentPairView[]>> {
   try {
+    if (!isSupabaseConfigured()) {
+      const db = await readLocalDb();
+      const group = db.groups.find((g) => g.admin_token === adminToken);
+      if (!group) return { ok: false, error: "Grupo no encontrado." };
+      if (!group.allow_admin_view) {
+        return {
+          ok: false,
+          error: "El permiso para ver resultados está desactivado en este grupo.",
+        };
+      }
+      if (group.status !== "drawn") {
+        return { ok: false, error: "El sorteo aún no se ha realizado." };
+      }
+
+      const nameMap = new Map<string, string>();
+      db.participants
+        .filter((p) => p.group_id === group.id)
+        .forEach((p) => nameMap.set(p.id, p.name));
+
+      const result: AssignmentPairView[] = db.assignments
+        .filter((a) => a.group_id === group.id)
+        .map((a) => ({
+          giver_id: a.giver_id,
+          giver_name: nameMap.get(a.giver_id) || "Participante",
+          receiver_id: a.receiver_id,
+          receiver_name: nameMap.get(a.receiver_id) || "Participante",
+        }));
+
+      return { ok: true, data: result };
+    }
+
     const supabase = getSupabaseAdmin();
     const { data: group } = await supabase
       .from("groups")
@@ -606,15 +843,70 @@ export async function getAdminAssignmentsAction(
 
 /**
  * 10. Obtener datos para la vista del participante (/p/[token])
- * SEGURIDAD ESTRICTA:
- * - Solo devuelve el nombre del propio participante, datos del grupo, y
- *   ÚNICAMENTE el nombre y lista de deseos de la persona que le tocó regalar.
- * - Registra automáticamente viewed_at la primera vez que abre el link cuando el sorteo ya está hecho.
  */
 export async function getParticipantViewData(
   participantToken: string
 ): Promise<ParticipantPagePayload | null> {
   if (!participantToken || participantToken.length < 32) return null;
+
+  if (!isSupabaseConfigured()) {
+    const db = await readLocalDb();
+    const participant = db.participants.find((p) => p.token === participantToken);
+    if (!participant) return null;
+
+    const group = db.groups.find((g) => g.id === participant.group_id);
+    if (!group) return null;
+
+    let assignedTo: { name: string; wishlist: WishlistItem[] } | null = null;
+    let viewedAt = participant.viewed_at;
+    let isFirstView = false;
+
+    if (group.status === "drawn") {
+      const assignment = db.assignments.find(
+        (a) => a.group_id === group.id && a.giver_id === participant.id
+      );
+      if (assignment) {
+        const receiver = db.participants.find(
+          (p) => p.id === assignment.receiver_id && p.group_id === group.id
+        );
+        if (receiver) {
+          assignedTo = {
+            name: receiver.name,
+            wishlist: normalizeWishlist(receiver.wishlist),
+          };
+          if (!participant.viewed_at) {
+            const nowIso = new Date().toISOString();
+            participant.viewed_at = nowIso;
+            viewedAt = nowIso;
+            isFirstView = true;
+            await writeLocalDb(db);
+          }
+        }
+      }
+    }
+
+    return {
+      participant: {
+        id: participant.id,
+        name: participant.name,
+        token: participant.token,
+        wishlist: normalizeWishlist(participant.wishlist),
+        viewed_at: viewedAt,
+        is_first_view: isFirstView,
+      },
+      group: {
+        name: group.name,
+        budget_amount: group.budget_amount,
+        currency: group.currency,
+        event_date: group.event_date,
+        event_place: group.event_place,
+        notes: group.notes,
+        status: group.status,
+        needs_redraw: group.needs_redraw,
+      },
+      assignedTo,
+    };
+  }
 
   const supabase = getSupabaseAdmin();
 
@@ -650,7 +942,6 @@ export async function getParticipantViewData(
   let isFirstView = false;
 
   if (groupData.status === "drawn") {
-    // Consultar exclusivamente la asignación donde giver_id = participant.id
     const { data: assignment } = await supabase
       .from("assignments")
       .select("receiver_id")
@@ -672,7 +963,6 @@ export async function getParticipantViewData(
           wishlist: normalizeWishlist(receiver.wishlist),
         };
 
-        // Registrar viewed_at la primera vez que abre el link con sorteo activo
         if (!participant.viewed_at) {
           const nowIso = new Date().toISOString();
           await supabase
@@ -729,6 +1019,18 @@ export async function updateParticipantWishlistAction(
       }))
       .filter((item) => item.title.length > 0)
       .slice(0, 5);
+
+    if (!isSupabaseConfigured()) {
+      const db = await readLocalDb();
+      const participant = db.participants.find((p) => p.token === participantToken);
+      if (!participant) {
+        return { ok: false, error: "Participante no encontrado." };
+      }
+      participant.wishlist = sanitized;
+      await writeLocalDb(db);
+      revalidatePath(`/p/${participantToken}`);
+      return { ok: true, data: sanitized };
+    }
 
     const supabase = getSupabaseAdmin();
 
