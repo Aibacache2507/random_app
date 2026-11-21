@@ -12,7 +12,10 @@ import {
   AdminDashboardPayload,
   AssignmentPairView,
   GroupJoinPayload,
+  ParticipantAdminView,
   ParticipantPagePayload,
+  SuperAdminDashboardPayload,
+  SuperAdminGroupItem,
   WishlistItem,
 } from "@/lib/types";
 
@@ -1618,3 +1621,247 @@ function sanitizeOptionalUrl(rawUrl: string): string | undefined {
   }
   return `https://${rawUrl}`;
 }
+
+/**
+ * Valida la contraseña maestra de Super Admin en el servidor
+ */
+function verifySuperAdminPassword(password: string): boolean {
+  const expected = process.env.SUPER_ADMIN_PASSWORD || "AdminAmigo2026!";
+  return Boolean(password && password === expected);
+}
+
+/**
+ * 14. Obtener KPIs globales y listado completo de grupos y participantes para el Super Admin (/super-admin)
+ */
+export async function getSuperAdminDashboardAction(
+  password: string
+): Promise<ActionResponse<SuperAdminDashboardPayload>> {
+  try {
+    if (!verifySuperAdminPassword(password)) {
+      return {
+        ok: false,
+        error: "Contraseña de Super Admin incorrecta.",
+      };
+    }
+
+    if (!isSupabaseConfigured()) {
+      const db = await readLocalDb();
+      const sortedGroups = [...db.groups].sort((a, b) =>
+        b.created_at.localeCompare(a.created_at)
+      );
+
+      return {
+        ok: true,
+        data: buildSuperAdminPayload(sortedGroups, db.participants),
+      };
+    }
+
+    const supabase = getSupabaseAdmin();
+
+    // Consultar todos los grupos ordenados del más reciente al más antiguo
+    let { data: groups, error: groupErr } = await supabase
+      .from("groups")
+      .select(
+        "id, name, budget_amount, currency, event_date, event_place, status, drawn_at, created_at, admin_token, invite_token, invite_enabled"
+      )
+      .order("created_at", { ascending: false });
+
+    if (groupErr || !groups) {
+      const fallbackGroups = await supabase
+        .from("groups")
+        .select(
+          "id, name, budget_amount, currency, event_date, event_place, status, drawn_at, created_at, admin_token"
+        )
+        .order("created_at", { ascending: false });
+
+      if (fallbackGroups.error || !fallbackGroups.data) {
+        return {
+          ok: false,
+          error: "No se pudieron cargar los grupos desde Supabase.",
+        };
+      }
+
+      groups = fallbackGroups.data.map((g) => ({
+        ...g,
+        invite_token: null,
+        invite_enabled: g.status !== "drawn",
+      }));
+    }
+
+    // Consultar todos los participantes
+    let { data: participants, error: partErr } = await supabase
+      .from("participants")
+      .select(
+        "id, group_id, name, phone, token, wishlist, link_opened_at, profile_completed_at, viewed_at, created_at"
+      )
+      .order("created_at", { ascending: true });
+
+    if (partErr || !participants) {
+      const fallbackParts = await supabase
+        .from("participants")
+        .select("id, group_id, name, phone, token, wishlist, viewed_at, created_at")
+        .order("created_at", { ascending: true });
+
+      participants = (fallbackParts.data || []).map((p) => ({
+        ...p,
+        link_opened_at: p.viewed_at,
+        profile_completed_at: null,
+      }));
+    }
+
+    return {
+      ok: true,
+      data: buildSuperAdminPayload(groups || [], participants || []),
+    };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : "Error inesperado al cargar el panel de Super Admin.",
+    };
+  }
+}
+
+/**
+ * 15. Eliminar un grupo completo desde el Super Admin
+ */
+export async function deleteGroupBySuperAdminAction(
+  password: string,
+  groupId: string
+): Promise<ActionResponse> {
+  try {
+    if (!verifySuperAdminPassword(password)) {
+      return {
+        ok: false,
+        error: "Contraseña de Super Admin incorrecta.",
+      };
+    }
+
+    if (!groupId) {
+      return { ok: false, error: "ID de grupo inválido." };
+    }
+
+    if (!isSupabaseConfigured()) {
+      const db = await readLocalDb();
+      db.groups = db.groups.filter((g) => g.id !== groupId);
+      db.participants = db.participants.filter((p) => p.group_id !== groupId);
+      db.assignments = db.assignments.filter((a) => a.group_id !== groupId);
+      await writeLocalDb(db);
+      revalidatePath("/super-admin");
+      return { ok: true };
+    }
+
+    const supabase = getSupabaseAdmin();
+    const { error } = await supabase.from("groups").delete().eq("id", groupId);
+
+    if (error) {
+      return { ok: false, error: "No se pudo eliminar el grupo." };
+    }
+
+    revalidatePath("/super-admin");
+    return { ok: true };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : "Error inesperado al eliminar el grupo.",
+    };
+  }
+}
+
+function buildSuperAdminPayload(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  rawGroups: any[],
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  rawParticipants: any[]
+): SuperAdminDashboardPayload {
+  const partsByGroup = new Map<string, ParticipantAdminView[]>();
+
+  let totalParticipants = 0;
+  let openedLinkCount = 0;
+  let completedProfileCount = 0;
+  let viewedDrawCount = 0;
+  let totalWishes = 0;
+
+  for (const p of rawParticipants) {
+    const wl = normalizeWishlist(p.wishlist);
+    const linkOpened = p.link_opened_at || p.viewed_at || null;
+    const profileCompleted =
+      p.profile_completed_at || (wl.length > 0 ? p.created_at : null);
+
+    totalParticipants++;
+    if (linkOpened) openedLinkCount++;
+    if (profileCompleted) completedProfileCount++;
+    if (p.viewed_at) viewedDrawCount++;
+    totalWishes += wl.length;
+
+    const viewItem: ParticipantAdminView = {
+      id: p.id,
+      name: p.name,
+      phone: p.phone || null,
+      token: p.token,
+      link_opened_at: linkOpened,
+      profile_completed_at: profileCompleted,
+      viewed_at: p.viewed_at || null,
+      wishlist: wl,
+      wishlist_count: wl.length,
+      created_at: p.created_at,
+    };
+
+    const list = partsByGroup.get(p.group_id) || [];
+    list.push(viewItem);
+    partsByGroup.set(p.group_id, list);
+  }
+
+  let drawnGroups = 0;
+  let draftGroups = 0;
+
+  const groupItems: SuperAdminGroupItem[] = rawGroups.map((g) => {
+    if (g.status === "drawn") {
+      drawnGroups++;
+    } else {
+      draftGroups++;
+    }
+
+    const gParts = partsByGroup.get(g.id) || [];
+    return {
+      id: g.id,
+      name: g.name,
+      budget_amount: g.budget_amount,
+      currency: g.currency || "CLP",
+      event_date: g.event_date || null,
+      event_place: g.event_place || null,
+      status: g.status,
+      drawn_at: g.drawn_at || null,
+      created_at: g.created_at,
+      admin_token: g.admin_token,
+      invite_token: g.invite_token || null,
+      invite_enabled: g.invite_enabled !== false,
+      participant_count: gParts.length,
+      opened_count: gParts.filter((item) => Boolean(item.link_opened_at)).length,
+      completed_count: gParts.filter((item) => Boolean(item.profile_completed_at))
+        .length,
+      viewed_draw_count: gParts.filter((item) => Boolean(item.viewed_at)).length,
+      participants: gParts,
+    };
+  });
+
+  return {
+    kpis: {
+      total_groups: rawGroups.length,
+      drawn_groups: drawnGroups,
+      draft_groups: draftGroups,
+      total_participants: totalParticipants,
+      participants_opened_link: openedLinkCount,
+      participants_completed_profile: completedProfileCount,
+      participants_viewed_draw: viewedDrawCount,
+      total_wishes: totalWishes,
+    },
+    groups: groupItems,
+  };
+}
+

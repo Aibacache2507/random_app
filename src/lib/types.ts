@@ -92,3 +92,37 @@ export interface GroupJoinPayload {
   };
   inviteToken: string;
 }
+
+export interface SuperAdminGroupItem {
+  id: string;
+  name: string;
+  budget_amount: number;
+  currency: string;
+  event_date: string | null;
+  event_place: string | null;
+  status: GroupStatus;
+  drawn_at: string | null;
+  created_at: string;
+  admin_token: string;
+  invite_token: string | null;
+  invite_enabled: boolean;
+  participant_count: number;
+  opened_count: number;
+  completed_count: number;
+  viewed_draw_count: number;
+  participants: ParticipantAdminView[];
+}
+
+export interface SuperAdminDashboardPayload {
+  kpis: {
+    total_groups: number;
+    drawn_groups: number;
+    draft_groups: number;
+    total_participants: number;
+    participants_opened_link: number;
+    participants_completed_profile: number;
+    participants_viewed_draw: number;
+    total_wishes: number;
+  };
+  groups: SuperAdminGroupItem[];
+}
