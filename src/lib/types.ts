@@ -17,6 +17,7 @@ export interface GroupData {
   invite_token?: string | null;
   invite_enabled?: boolean;
   allow_admin_view: boolean;
+  view_results_requested_at?: string | null;
   status: GroupStatus;
   drawn_at: string | null;
   needs_redraw?: boolean;
@@ -106,6 +107,8 @@ export interface SuperAdminGroupItem {
   admin_token: string;
   invite_token: string | null;
   invite_enabled: boolean;
+  allow_admin_view: boolean;
+  view_results_requested_at: string | null;
   participant_count: number;
   opened_count: number;
   completed_count: number;
@@ -123,6 +126,7 @@ export interface SuperAdminDashboardPayload {
     participants_completed_profile: number;
     participants_viewed_draw: number;
     total_wishes: number;
+    pending_view_requests: number;
   };
   groups: SuperAdminGroupItem[];
 }

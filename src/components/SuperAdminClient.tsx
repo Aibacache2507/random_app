@@ -20,21 +20,32 @@ import {
   ChevronUp,
   LogOut,
   Eye,
+  EyeOff,
   Calendar,
   DollarSign,
+  BellRing,
+  ShieldAlert,
+  X,
 } from "lucide-react";
 import {
   deleteGroupBySuperAdminAction,
+  getGroupAssignmentsBySuperAdminAction,
   getSuperAdminDashboardAction,
+  setGroupAllowAdminViewBySuperAdminAction,
 } from "@/app/actions";
 import { formatCLP, formatDateCL } from "@/lib/format";
-import { SuperAdminDashboardPayload, SuperAdminGroupItem } from "@/lib/types";
+import {
+  AssignmentPairView,
+  SuperAdminDashboardPayload,
+  SuperAdminGroupItem,
+} from "@/lib/types";
 
 export function SuperAdminClient() {
   const [password, setPassword] = useState("");
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const [dashboard, setDashboard] =
     useState<SuperAdminDashboardPayload | null>(null);
@@ -42,12 +53,25 @@ export function SuperAdminClient() {
   const [expandedGroupId, setExpandedGroupId] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [deletingGroupId, setDeletingGroupId] = useState<string | null>(null);
+  const [updatingAllowGroupId, setUpdatingAllowGroupId] = useState<
+    string | null
+  >(null);
+
+  // Asignaciones cargadas bajo demanda en Super Admin (mapa groupId -> AssignmentPairView[])
+  const [groupAssignments, setGroupAssignments] = useState<
+    Record<string, AssignmentPairView[]>
+  >({});
+  const [loadingAssignmentsGroupId, setLoadingAssignmentsGroupId] = useState<
+    string | null
+  >(null);
 
   const getOrigin = () => {
     if (typeof window !== "undefined") {
       return window.location.origin;
     }
-    return process.env.NEXT_PUBLIC_SITE_URL || "https://randomapp-neon.vercel.app";
+    return (
+      process.env.NEXT_PUBLIC_SITE_URL || "https://randomapp-neon.vercel.app"
+    );
   };
 
   const handleCopy = async (key: string, text: string) => {
@@ -88,7 +112,65 @@ export function SuperAdminClient() {
 
   const handleRefresh = async () => {
     if (!password) return;
+    setSuccessMsg(null);
     await loadDashboard(password);
+  };
+
+  const handleSetAllowAdminView = async (
+    group: SuperAdminGroupItem,
+    allow: boolean
+  ) => {
+    setUpdatingAllowGroupId(group.id);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      const res = await setGroupAllowAdminViewBySuperAdminAction(
+        password,
+        group.id,
+        allow
+      );
+      if (!res.ok) {
+        setErrorMsg(
+          res.error || "No se pudo actualizar la autorización del grupo."
+        );
+      } else {
+        setSuccessMsg(
+          allow
+            ? `✅ Autorizado: El organizador de "${group.name}" ya puede ver los resultados.`
+            : `🔒 Permiso desactivado / solicitud cerrada para "${group.name}".`
+        );
+        await loadDashboard(password);
+      }
+    } finally {
+      setUpdatingAllowGroupId(null);
+    }
+  };
+
+  const handleToggleSuperAdminAssignments = async (groupId: string) => {
+    if (groupAssignments[groupId]) {
+      const next = { ...groupAssignments };
+      delete next[groupId];
+      setGroupAssignments(next);
+      return;
+    }
+
+    setLoadingAssignmentsGroupId(groupId);
+    setErrorMsg(null);
+    try {
+      const res = await getGroupAssignmentsBySuperAdminAction(
+        password,
+        groupId
+      );
+      if (!res.ok || !res.data) {
+        setErrorMsg(
+          res.error || "No se pudieron cargar las asignaciones del grupo."
+        );
+      } else {
+        setGroupAssignments((prev) => ({ ...prev, [groupId]: res.data! }));
+      }
+    } finally {
+      setLoadingAssignmentsGroupId(null);
+    }
   };
 
   const handleDeleteGroup = async (group: SuperAdminGroupItem) => {
@@ -99,6 +181,7 @@ export function SuperAdminClient() {
 
     setDeletingGroupId(group.id);
     setErrorMsg(null);
+    setSuccessMsg(null);
     try {
       const res = await deleteGroupBySuperAdminAction(password, group.id);
       if (!res.ok) {
@@ -115,7 +198,9 @@ export function SuperAdminClient() {
     setIsAuthenticated(false);
     setPassword("");
     setDashboard(null);
+    setGroupAssignments({});
     setErrorMsg(null);
+    setSuccessMsg(null);
   };
 
   // Pantalla de acceso con Contraseña Maestra
@@ -135,7 +220,7 @@ export function SuperAdminClient() {
             </h1>
             <p className="mt-1 text-xs text-amber-100/80">
               Ingresa la contraseña maestra para ver estadísticas globales,
-              grupos creados y recuperar links.
+              autorizar solicitudes de resultados y recuperar links.
             </p>
           </div>
 
@@ -187,11 +272,17 @@ export function SuperAdminClient() {
   const { kpis, groups } = dashboard;
   const origin = getOrigin();
 
+  const pendingRequestGroups = groups.filter(
+    (g) => Boolean(g.view_results_requested_at) && !g.allow_admin_view
+  );
+
   const filteredGroups = groups.filter((g) => {
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase();
+    const shortRef = g.id.slice(0, 8).toLowerCase();
     const matchGroup =
       g.name.toLowerCase().includes(q) ||
+      shortRef.includes(q) ||
       (g.event_place && g.event_place.toLowerCase().includes(q));
     const matchParticipant = g.participants.some(
       (p) =>
@@ -299,9 +390,87 @@ export function SuperAdminClient() {
         </div>
       </div>
 
+      {/* Banner Destacado de Solicitudes Pendientes para "Ver Resultados" */}
+      {pendingRequestGroups.length > 0 && (
+        <div className="animate-popIn rounded-3xl border-2 border-amber-400 bg-gradient-to-b from-amber-950/90 to-red-950/90 p-5 shadow-2xl">
+          <div className="flex items-center gap-2.5 border-b border-amber-400/30 pb-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-400 text-red-950">
+              <BellRing className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="font-display text-lg font-bold text-amber-200">
+                Solicitudes pendientes para ver resultados (
+                {pendingRequestGroups.length})
+              </h2>
+              <p className="text-xs text-amber-100/80">
+                Estos organizadores intentaron habilitar &ldquo;Permitir ver
+                resultados&rdquo; y están esperando tu autorización.
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-3 space-y-2.5">
+            {pendingRequestGroups.map((g) => (
+              <div
+                key={`req-${g.id}`}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/40 bg-black/45 p-3.5"
+              >
+                <div>
+                  <p className="text-sm font-extrabold text-white">
+                    {g.name}{" "}
+                    <span className="ml-1 rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
+                      Ref: {g.id.slice(0, 8).toUpperCase()}
+                    </span>
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-amber-200/80">
+                    Solicitado:{" "}
+                    {g.view_results_requested_at
+                      ? new Date(g.view_results_requested_at).toLocaleString(
+                          "es-CL"
+                        )
+                      : "Reciente"}{" "}
+                    • {g.participant_count} integrante(s)
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={updatingAllowGroupId === g.id}
+                    onClick={() => handleSetAllowAdminView(g, true)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-400 px-3.5 py-2 text-xs font-extrabold text-emerald-950 shadow transition hover:bg-emerald-300 disabled:opacity-50"
+                  >
+                    <ShieldCheck className="h-4 w-4" />
+                    {updatingAllowGroupId === g.id
+                      ? "Procesando..."
+                      : "Autorizar"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={updatingAllowGroupId === g.id}
+                    onClick={() => handleSetAllowAdminView(g, false)}
+                    title="Rechazar solicitud"
+                    className="inline-flex items-center gap-1 rounded-xl border border-red-400/40 bg-red-950/60 px-3 py-2 text-xs font-bold text-red-200 transition hover:bg-red-900/70 disabled:opacity-50"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    Rechazar
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {errorMsg && (
         <div className="rounded-2xl border border-red-400 bg-red-950/90 p-4 text-xs font-bold text-red-100">
           ⚠️ {errorMsg}
+        </div>
+      )}
+
+      {successMsg && (
+        <div className="rounded-2xl border border-emerald-400 bg-emerald-950/90 p-4 text-xs font-bold text-emerald-100">
+          {successMsg}
         </div>
       )}
 
@@ -313,8 +482,8 @@ export function SuperAdminClient() {
               Todos los Grupos ({filteredGroups.length})
             </h2>
             <p className="text-xs text-amber-200/80">
-              Busca por nombre de grupo o participante para recuperar links o
-              eliminar grupos de prueba.
+              Busca por nombre, código Ref o participante para autorizar
+              resultados, recuperar links o eliminar grupos.
             </p>
           </div>
 
@@ -322,7 +491,7 @@ export function SuperAdminClient() {
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-amber-300/70" />
             <input
               type="text"
-              placeholder="Buscar grupo o persona..."
+              placeholder="Buscar grupo, Ref o persona..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full rounded-xl border border-white/20 bg-black/40 py-2 pl-9 pr-3 text-xs text-white placeholder:text-white/40 focus:border-amber-400 focus:outline-none"
@@ -338,10 +507,13 @@ export function SuperAdminClient() {
           ) : (
             filteredGroups.map((g) => {
               const isExpanded = expandedGroupId === g.id;
+              const hasPendingRequest =
+                Boolean(g.view_results_requested_at) && !g.allow_admin_view;
               const adminLink = `${origin}/admin/${g.admin_token}`;
               const inviteLink = g.invite_token
                 ? `${origin}/unirse/${g.invite_token}`
                 : null;
+              const loadedAssignments = groupAssignments[g.id];
               const createdDateStr = new Date(g.created_at).toLocaleDateString(
                 "es-CL",
                 {
@@ -356,7 +528,11 @@ export function SuperAdminClient() {
               return (
                 <div
                   key={g.id}
-                  className="rounded-2xl border border-white/15 bg-black/35 p-4 transition hover:border-amber-400/40"
+                  className={`rounded-2xl border bg-black/35 p-4 transition ${
+                    hasPendingRequest
+                      ? "border-amber-400 shadow-lg shadow-amber-500/10"
+                      : "border-white/15 hover:border-amber-400/40"
+                  }`}
                 >
                   {/* Fila principal del grupo */}
                   <div className="flex flex-wrap items-start justify-between gap-3">
@@ -365,6 +541,9 @@ export function SuperAdminClient() {
                         <h3 className="text-base font-extrabold text-white">
                           {g.name}
                         </h3>
+                        <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-amber-200/80">
+                          Ref: {g.id.slice(0, 8).toUpperCase()}
+                        </span>
                         {g.status === "drawn" ? (
                           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/25 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-300">
                             <CheckCircle2 className="h-3 w-3" />
@@ -376,11 +555,25 @@ export function SuperAdminClient() {
                             En borrador
                           </span>
                         )}
+
+                        {hasPendingRequest && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-400 px-2.5 py-0.5 text-[11px] font-extrabold text-red-950">
+                            <BellRing className="h-3 w-3" />
+                            Solicita ver resultados
+                          </span>
+                        )}
+
+                        {g.allow_admin_view && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400/25 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-200">
+                            <ShieldCheck className="h-3 w-3" />
+                            Resultados autorizados
+                          </span>
+                        )}
                       </div>
 
                       <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-amber-200/75">
                         <span>📅 Creado: {createdDateStr}</span>
-                        <span className="inline-flex items-center gap-1 text-amber-300 font-bold">
+                        <span className="inline-flex items-center gap-1 font-bold text-amber-300">
                           <DollarSign className="h-3.5 w-3.5" />
                           {formatCLP(g.budget_amount)}
                         </span>
@@ -401,7 +594,7 @@ export function SuperAdminClient() {
                         }
                         className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-extrabold text-amber-200 transition hover:bg-white/20"
                       >
-                        {isExpanded ? "Ocultar detalle" : "Ver links y usuarios"}
+                        {isExpanded ? "Ocultar detalle" : "Ver detalle"}
                         {isExpanded ? (
                           <ChevronUp className="h-4 w-4" />
                         ) : (
@@ -441,7 +634,61 @@ export function SuperAdminClient() {
                     )}
                   </div>
 
-                  {/* Panel expandido: Recuperar Link de Admin, Link de Invitación y Links de Participantes */}
+                  {/* Control rápido de autorización de "Ver resultados" (cuando el grupo ya sorteó) */}
+                  {g.status === "drawn" && (
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-black/40 px-3 py-2.5">
+                      <div className="flex items-center gap-2 text-xs">
+                        <ShieldAlert className="h-4 w-4 shrink-0 text-amber-300" />
+                        <span className="font-bold text-amber-100">
+                          Permiso &ldquo;Ver resultados&rdquo; para organizador:
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        {g.allow_admin_view ? (
+                          <button
+                            type="button"
+                            disabled={updatingAllowGroupId === g.id}
+                            onClick={() => handleSetAllowAdminView(g, false)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-red-400/40 bg-red-950/70 px-3 py-1.5 text-xs font-extrabold text-red-200 transition hover:bg-red-900/80 disabled:opacity-50"
+                          >
+                            <Lock className="h-3.5 w-3.5" />
+                            {updatingAllowGroupId === g.id
+                              ? "..."
+                              : "Revocar permiso"}
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              disabled={updatingAllowGroupId === g.id}
+                              onClick={() => handleSetAllowAdminView(g, true)}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-400 px-3 py-1.5 text-xs font-extrabold text-emerald-950 shadow transition hover:bg-emerald-300 disabled:opacity-50"
+                            >
+                              <ShieldCheck className="h-3.5 w-3.5" />
+                              {updatingAllowGroupId === g.id
+                                ? "..."
+                                : "Autorizar ver resultados"}
+                            </button>
+                            {hasPendingRequest && (
+                              <button
+                                type="button"
+                                disabled={updatingAllowGroupId === g.id}
+                                onClick={() =>
+                                  handleSetAllowAdminView(g, false)
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg border border-white/20 bg-white/10 px-2.5 py-1.5 text-xs font-bold text-white/80 hover:bg-white/20"
+                              >
+                                Rechazar
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Panel expandido: Recuperar Link de Admin, Link de Invitación, Ver Sorteo (Soporte) y Participantes */}
                   {isExpanded && (
                     <div className="mt-4 space-y-4 rounded-2xl border border-amber-400/30 bg-black/50 p-4">
                       {/* Links del Grupo */}
@@ -519,6 +766,66 @@ export function SuperAdminClient() {
                           </div>
                         )}
                       </div>
+
+                      {/* Botón opcional oculto para ver resultados del sorteo desde Super Admin (Soporte) */}
+                      {g.status === "drawn" && (
+                        <div className="rounded-xl border border-white/10 bg-white/5 p-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-200">
+                              🎁 Resultados del sorteo (solo soporte)
+                            </span>
+                            <button
+                              type="button"
+                              disabled={loadingAssignmentsGroupId === g.id}
+                              onClick={() =>
+                                handleToggleSuperAdminAssignments(g.id)
+                              }
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-xs font-extrabold text-amber-200 transition hover:bg-amber-500/25 disabled:opacity-50"
+                            >
+                              {loadedAssignments ? (
+                                <>
+                                  <EyeOff className="h-3.5 w-3.5" />
+                                  Ocultar asignaciones
+                                </>
+                              ) : (
+                                <>
+                                  <Eye className="h-3.5 w-3.5" />
+                                  {loadingAssignmentsGroupId === g.id
+                                    ? "Cargando..."
+                                    : "Ver quién le tocó a quién"}
+                                </>
+                              )}
+                            </button>
+                          </div>
+
+                          {loadedAssignments && (
+                            <div className="animate-popIn mt-3 divide-y divide-white/10 rounded-xl border border-white/10 bg-black/50 p-3">
+                              {loadedAssignments.length === 0 ? (
+                                <p className="text-xs italic text-white/50">
+                                  No hay asignaciones guardadas.
+                                </p>
+                              ) : (
+                                loadedAssignments.map((pair) => (
+                                  <div
+                                    key={pair.giver_id}
+                                    className="flex items-center justify-between py-1.5 text-xs"
+                                  >
+                                    <span className="font-bold text-white">
+                                      {pair.giver_name}
+                                    </span>
+                                    <span className="text-amber-400">
+                                      ➔ le regala a ➔
+                                    </span>
+                                    <span className="font-extrabold text-amber-300">
+                                      {pair.receiver_name}
+                                    </span>
+                                  </div>
+                                ))
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
 
                       {/* Tabla de integrantes del grupo */}
                       <div>

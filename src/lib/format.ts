@@ -127,3 +127,17 @@ export function buildSelfSaveWhatsAppLink(params: {
   }
   return `https://wa.me/?text=${encodedText}`;
 }
+
+export const SUPPORT_WHATSAPP_NUMBER = "56932781669";
+
+/**
+ * Construye el link de WhatsApp a Soporte (+56932781669) para solicitar autorización de "Ver resultados"
+ */
+export function buildSupportViewResultsWhatsAppLink(params: {
+  groupName: string;
+  groupId: string;
+}): string {
+  const shortRef = params.groupId.slice(0, 8).toUpperCase();
+  const message = `🔐 ¡Hola Soporte! Solicito autorización para habilitar "Ver resultados" en mi grupo de Amigo Secreto "${params.groupName}" (Ref: ${shortRef}).`;
+  return `https://wa.me/${SUPPORT_WHATSAPP_NUMBER}?text=${encodeURIComponent(message)}`;
+}

@@ -230,7 +230,7 @@ export async function getAdminDashboardData(
   const { data: group, error: groupErr } = await supabase
     .from("groups")
     .select(
-      "id, name, budget_amount, currency, event_date, event_place, notes, invite_token, invite_enabled, allow_admin_view, status, drawn_at, needs_redraw, created_at"
+      "id, name, budget_amount, currency, event_date, event_place, notes, invite_token, invite_enabled, allow_admin_view, view_results_requested_at, status, drawn_at, needs_redraw, created_at"
     )
     .eq("admin_token", adminToken)
     .single();
@@ -241,19 +241,37 @@ export async function getAdminDashboardData(
     const { data: fallbackGroup, error: fallbackErr } = await supabase
       .from("groups")
       .select(
-        "id, name, budget_amount, currency, event_date, event_place, notes, allow_admin_view, status, drawn_at, created_at"
+        "id, name, budget_amount, currency, event_date, event_place, notes, invite_token, invite_enabled, allow_admin_view, status, drawn_at, needs_redraw, created_at"
       )
       .eq("admin_token", adminToken)
       .single();
 
-    if (fallbackErr || !fallbackGroup) return null;
-    finalGroup = {
-      ...fallbackGroup,
-      invite_token: null,
-      invite_enabled: fallbackGroup.status !== "drawn",
-      needs_redraw: false,
-    };
-  } else if (!finalGroup.invite_token) {
+    if (fallbackErr || !fallbackGroup) {
+      const { data: minFallback, error: minErr } = await supabase
+        .from("groups")
+        .select(
+          "id, name, budget_amount, currency, event_date, event_place, notes, allow_admin_view, status, drawn_at, created_at"
+        )
+        .eq("admin_token", adminToken)
+        .single();
+
+      if (minErr || !minFallback) return null;
+      finalGroup = {
+        ...minFallback,
+        invite_token: null,
+        invite_enabled: minFallback.status !== "drawn",
+        needs_redraw: false,
+        view_results_requested_at: null,
+      };
+    } else {
+      finalGroup = {
+        ...fallbackGroup,
+        view_results_requested_at: null,
+      };
+    }
+  }
+
+  if (!finalGroup.invite_token) {
     // Generar invite_token automáticamente si el grupo era anterior
     const generatedInvite = generateSecureToken(24);
     await supabase
@@ -770,27 +788,44 @@ export async function performDrawAction(
 }
 
 /**
- * 8. Activar / Desactivar "Permitir ver resultados" (allow_admin_view)
+ * 8. Solicitar autorización a Soporte (Super Admin) para "Permitir ver resultados"
+ * SEGURIDAD: El organizador ya NO puede activar allow_admin_view por su cuenta.
+ * Solo registra la solicitud pendiente (view_results_requested_at) para que el Super Admin apruebe.
  */
-export async function toggleAllowAdminViewAction(
-  adminToken: string,
-  allow: boolean
-): Promise<ActionResponse> {
+export async function requestAdminViewPermissionAction(
+  adminToken: string
+): Promise<ActionResponse<{ requestedAt: string; alreadyAuthorized: boolean }>> {
   try {
+    if (!adminToken || adminToken.length < 32) {
+      return { ok: false, error: "Token de administrador inválido." };
+    }
+
+    const nowIso = new Date().toISOString();
+
     if (!isSupabaseConfigured()) {
       const db = await readLocalDb();
       const group = db.groups.find((g) => g.admin_token === adminToken);
       if (!group) return { ok: false, error: "Grupo no encontrado." };
-      group.allow_admin_view = Boolean(allow);
+      if (group.allow_admin_view) {
+        return { ok: true, data: { requestedAt: nowIso, alreadyAuthorized: true } };
+      }
+      group.view_results_requested_at = group.view_results_requested_at || nowIso;
       await writeLocalDb(db);
       revalidatePath(`/admin/${adminToken}`);
-      return { ok: true };
+      revalidatePath("/super-admin");
+      return {
+        ok: true,
+        data: {
+          requestedAt: group.view_results_requested_at,
+          alreadyAuthorized: false,
+        },
+      };
     }
 
     const supabase = getSupabaseAdmin();
     const { data: group } = await supabase
       .from("groups")
-      .select("id")
+      .select("id, allow_admin_view")
       .eq("admin_token", adminToken)
       .single();
 
@@ -798,21 +833,30 @@ export async function toggleAllowAdminViewAction(
       return { ok: false, error: "Grupo no encontrado." };
     }
 
+    if (group.allow_admin_view) {
+      return { ok: true, data: { requestedAt: nowIso, alreadyAuthorized: true } };
+    }
+
     const { error } = await supabase
       .from("groups")
-      .update({ allow_admin_view: Boolean(allow) })
+      .update({ view_results_requested_at: nowIso })
       .eq("id", group.id);
 
     if (error) {
-      return { ok: false, error: "No se pudo cambiar la configuración." };
+      // Si la columna aún no se agregó en Supabase, no bloqueamos el contacto por WhatsApp
+      console.warn("Could not persist view_results_requested_at:", error.message);
     }
 
     revalidatePath(`/admin/${adminToken}`);
-    return { ok: true };
+    revalidatePath("/super-admin");
+    return { ok: true, data: { requestedAt: nowIso, alreadyAuthorized: false } };
   } catch (err: unknown) {
     return {
       ok: false,
-      error: err instanceof Error ? err.message : "Error al actualizar permiso.",
+      error:
+        err instanceof Error
+          ? err.message
+          : "Error al registrar la solicitud de autorización.",
     };
   }
 }
@@ -1662,7 +1706,7 @@ export async function getSuperAdminDashboardAction(
     let { data: groups, error: groupErr } = await supabase
       .from("groups")
       .select(
-        "id, name, budget_amount, currency, event_date, event_place, status, drawn_at, created_at, admin_token, invite_token, invite_enabled"
+        "id, name, budget_amount, currency, event_date, event_place, status, drawn_at, created_at, admin_token, invite_token, invite_enabled, allow_admin_view, view_results_requested_at"
       )
       .order("created_at", { ascending: false });
 
@@ -1670,22 +1714,37 @@ export async function getSuperAdminDashboardAction(
       const fallbackGroups = await supabase
         .from("groups")
         .select(
-          "id, name, budget_amount, currency, event_date, event_place, status, drawn_at, created_at, admin_token"
+          "id, name, budget_amount, currency, event_date, event_place, status, drawn_at, created_at, admin_token, invite_token, invite_enabled, allow_admin_view"
         )
         .order("created_at", { ascending: false });
 
       if (fallbackGroups.error || !fallbackGroups.data) {
-        return {
-          ok: false,
-          error: "No se pudieron cargar los grupos desde Supabase.",
-        };
-      }
+        const minGroups = await supabase
+          .from("groups")
+          .select(
+            "id, name, budget_amount, currency, event_date, event_place, status, drawn_at, created_at, admin_token, allow_admin_view"
+          )
+          .order("created_at", { ascending: false });
 
-      groups = fallbackGroups.data.map((g) => ({
-        ...g,
-        invite_token: null,
-        invite_enabled: g.status !== "drawn",
-      }));
+        if (minGroups.error || !minGroups.data) {
+          return {
+            ok: false,
+            error: "No se pudieron cargar los grupos desde Supabase.",
+          };
+        }
+
+        groups = minGroups.data.map((g) => ({
+          ...g,
+          invite_token: null,
+          invite_enabled: g.status !== "drawn",
+          view_results_requested_at: null,
+        }));
+      } else {
+        groups = fallbackGroups.data.map((g) => ({
+          ...g,
+          view_results_requested_at: null,
+        }));
+      }
     }
 
     // Consultar todos los participantes
@@ -1773,6 +1832,178 @@ export async function deleteGroupBySuperAdminAction(
   }
 }
 
+/**
+ * 16. Autorizar, revocar o rechazar el permiso "Ver resultados" de un grupo (Exclusivo Super Admin)
+ */
+export async function setGroupAllowAdminViewBySuperAdminAction(
+  password: string,
+  groupId: string,
+  allow: boolean
+): Promise<ActionResponse> {
+  try {
+    if (!verifySuperAdminPassword(password)) {
+      return {
+        ok: false,
+        error: "Contraseña de Super Admin incorrecta.",
+      };
+    }
+
+    if (!groupId) {
+      return { ok: false, error: "ID de grupo inválido." };
+    }
+
+    if (!isSupabaseConfigured()) {
+      const db = await readLocalDb();
+      const group = db.groups.find((g) => g.id === groupId);
+      if (!group) return { ok: false, error: "Grupo no encontrado." };
+      group.allow_admin_view = Boolean(allow);
+      group.view_results_requested_at = null;
+      await writeLocalDb(db);
+      revalidatePath("/super-admin");
+      revalidatePath(`/admin/${group.admin_token}`);
+      return { ok: true };
+    }
+
+    const supabase = getSupabaseAdmin();
+    const { data: group } = await supabase
+      .from("groups")
+      .select("id, admin_token")
+      .eq("id", groupId)
+      .single();
+
+    if (!group) {
+      return { ok: false, error: "Grupo no encontrado." };
+    }
+
+    const { error } = await supabase
+      .from("groups")
+      .update({
+        allow_admin_view: Boolean(allow),
+        view_results_requested_at: null,
+      })
+      .eq("id", group.id);
+
+    if (error) {
+      // Fallback si la columna view_results_requested_at aún no existe en Supabase
+      const fallbackUpd = await supabase
+        .from("groups")
+        .update({ allow_admin_view: Boolean(allow) })
+        .eq("id", group.id);
+      if (fallbackUpd.error) {
+        return {
+          ok: false,
+          error: "No se pudo actualizar el permiso de ver resultados.",
+        };
+      }
+    }
+
+    revalidatePath("/super-admin");
+    if (group.admin_token) {
+      revalidatePath(`/admin/${group.admin_token}`);
+    }
+    return { ok: true };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : "Error inesperado al autorizar permiso.",
+    };
+  }
+}
+
+/**
+ * 17. Ver las asignaciones del sorteo de un grupo desde el Super Admin (Soporte)
+ */
+export async function getGroupAssignmentsBySuperAdminAction(
+  password: string,
+  groupId: string
+): Promise<ActionResponse<AssignmentPairView[]>> {
+  try {
+    if (!verifySuperAdminPassword(password)) {
+      return {
+        ok: false,
+        error: "Contraseña de Super Admin incorrecta.",
+      };
+    }
+
+    if (!groupId) {
+      return { ok: false, error: "ID de grupo inválido." };
+    }
+
+    if (!isSupabaseConfigured()) {
+      const db = await readLocalDb();
+      const group = db.groups.find((g) => g.id === groupId);
+      if (!group) return { ok: false, error: "Grupo no encontrado." };
+      if (group.status !== "drawn") {
+        return { ok: false, error: "Este grupo aún no ha realizado el sorteo." };
+      }
+
+      const nameMap = new Map<string, string>();
+      db.participants
+        .filter((p) => p.group_id === group.id)
+        .forEach((p) => nameMap.set(p.id, p.name));
+
+      const result: AssignmentPairView[] = db.assignments
+        .filter((a) => a.group_id === group.id)
+        .map((a) => ({
+          giver_id: a.giver_id,
+          giver_name: nameMap.get(a.giver_id) || "Participante",
+          receiver_id: a.receiver_id,
+          receiver_name: nameMap.get(a.receiver_id) || "Participante",
+        }));
+
+      return { ok: true, data: result };
+    }
+
+    const supabase = getSupabaseAdmin();
+    const { data: group } = await supabase
+      .from("groups")
+      .select("id, status")
+      .eq("id", groupId)
+      .single();
+
+    if (!group) {
+      return { ok: false, error: "Grupo no encontrado." };
+    }
+
+    if (group.status !== "drawn") {
+      return { ok: false, error: "Este grupo aún no ha realizado el sorteo." };
+    }
+
+    const { data: participants } = await supabase
+      .from("participants")
+      .select("id, name")
+      .eq("group_id", group.id);
+
+    const { data: assignments } = await supabase
+      .from("assignments")
+      .select("giver_id, receiver_id")
+      .eq("group_id", group.id);
+
+    const nameMap = new Map<string, string>();
+    (participants || []).forEach((p) => nameMap.set(p.id, p.name));
+
+    const result: AssignmentPairView[] = (assignments || []).map((a) => ({
+      giver_id: a.giver_id,
+      giver_name: nameMap.get(a.giver_id) || "Participante",
+      receiver_id: a.receiver_id,
+      receiver_name: nameMap.get(a.receiver_id) || "Participante",
+    }));
+
+    return { ok: true, data: result };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : "Error al consultar las asignaciones del grupo.",
+    };
+  }
+}
+
 function buildSuperAdminPayload(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   rawGroups: any[],
@@ -1819,12 +2050,19 @@ function buildSuperAdminPayload(
 
   let drawnGroups = 0;
   let draftGroups = 0;
+  let pendingViewRequests = 0;
 
   const groupItems: SuperAdminGroupItem[] = rawGroups.map((g) => {
     if (g.status === "drawn") {
       drawnGroups++;
     } else {
       draftGroups++;
+    }
+
+    const allowAdminView = Boolean(g.allow_admin_view);
+    const viewResultsRequestedAt = g.view_results_requested_at || null;
+    if (viewResultsRequestedAt && !allowAdminView) {
+      pendingViewRequests++;
     }
 
     const gParts = partsByGroup.get(g.id) || [];
@@ -1841,6 +2079,8 @@ function buildSuperAdminPayload(
       admin_token: g.admin_token,
       invite_token: g.invite_token || null,
       invite_enabled: g.invite_enabled !== false,
+      allow_admin_view: allowAdminView,
+      view_results_requested_at: viewResultsRequestedAt,
       participant_count: gParts.length,
       opened_count: gParts.filter((item) => Boolean(item.link_opened_at)).length,
       completed_count: gParts.filter((item) => Boolean(item.profile_completed_at))
@@ -1860,6 +2100,7 @@ function buildSuperAdminPayload(
       participants_completed_profile: completedProfileCount,
       participants_viewed_draw: viewedDrawCount,
       total_wishes: totalWishes,
+      pending_view_requests: pendingViewRequests,
     },
     groups: groupItems,
   };

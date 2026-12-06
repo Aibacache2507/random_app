@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS public.groups (
   invite_token TEXT NULL UNIQUE CHECK (invite_token IS NULL OR char_length(invite_token) >= 32),
   invite_enabled BOOLEAN NOT NULL DEFAULT TRUE,
   allow_admin_view BOOLEAN NOT NULL DEFAULT FALSE,
+  view_results_requested_at TIMESTAMPTZ NULL,
   status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'drawn')),
   drawn_at TIMESTAMPTZ NULL,
   needs_redraw BOOLEAN NOT NULL DEFAULT FALSE,
@@ -30,6 +31,7 @@ CREATE TABLE IF NOT EXISTS public.groups (
 ALTER TABLE public.groups ADD COLUMN IF NOT EXISTS invite_token TEXT UNIQUE;
 ALTER TABLE public.groups ADD COLUMN IF NOT EXISTS invite_enabled BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE public.groups ADD COLUMN IF NOT EXISTS needs_redraw BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.groups ADD COLUMN IF NOT EXISTS view_results_requested_at TIMESTAMPTZ NULL;
 
 -- 2. Tabla de Participantes (participants)
 CREATE TABLE IF NOT EXISTS public.participants (

@@ -27,13 +27,16 @@ import {
   ChevronDown,
   ChevronUp,
   ExternalLink,
+  Lock,
+  ShieldCheck,
+  RefreshCw,
 } from "lucide-react";
 import {
   addParticipantAction,
   deleteParticipantAction,
   getAdminAssignmentsAction,
   performDrawAction,
-  toggleAllowAdminViewAction,
+  requestAdminViewPermissionAction,
   toggleInviteLinkAction,
   updateGroupDetailsAction,
   updateParticipantAction,
@@ -41,6 +44,7 @@ import {
 import {
   buildGroupInviteWhatsAppLink,
   buildPreDrawParticipantWhatsAppLink,
+  buildSupportViewResultsWhatsAppLink,
   buildWhatsAppLink,
   formatCLP,
   formatDateCL,
@@ -104,9 +108,15 @@ export function AdminDashboardClient({
     Boolean(group.needs_redraw)
   );
 
-  // Estado "Permitir ver resultados" y doble confirmación
-  const [allowView, setAllowView] = useState(group.allow_admin_view);
-  const [togglingAllow, setTogglingAllow] = useState(false);
+  // Estado "Permitir ver resultados" (controlado por Super Admin / Soporte) y doble confirmación
+  const allowView = group.allow_admin_view;
+  const [viewRequestedAt, setViewRequestedAt] = useState<string | null>(
+    group.view_results_requested_at || null
+  );
+  const [showSupportBox, setShowSupportBox] = useState<boolean>(
+    Boolean(group.view_results_requested_at && !group.allow_admin_view)
+  );
+  const [requestingSupport, setRequestingSupport] = useState(false);
   const [spoilerStep, setSpoilerStep] = useState<0 | 1 | 2>(0);
   const [assignments, setAssignments] = useState<AssignmentPairView[] | null>(
     null
@@ -325,25 +335,28 @@ export function AdminDashboardClient({
     }
   };
 
-  const handleToggleAllowView = async (checked: boolean) => {
-    setTogglingAllow(true);
+  const handleRequestAllowView = async () => {
+    if (allowView) return;
+    setRequestingSupport(true);
     setFeedback(null);
     try {
-      const res = await toggleAllowAdminViewAction(adminToken, checked);
-      if (res.ok) {
-        setAllowView(checked);
-        if (!checked) {
-          setAssignments(null);
-          setSpoilerStep(0);
+      const res = await requestAdminViewPermissionAction(adminToken);
+      if (res.ok && res.data) {
+        if (res.data.alreadyAuthorized) {
+          window.location.reload();
+          return;
         }
+        setViewRequestedAt(res.data.requestedAt);
+        setShowSupportBox(true);
       } else {
+        setShowSupportBox(true);
         setFeedback({
           type: "error",
-          text: res.error || "Error al cambiar permiso.",
+          text: res.error || "No se pudo registrar la solicitud.",
         });
       }
     } finally {
-      setTogglingAllow(false);
+      setRequestingSupport(false);
     }
   };
 
@@ -1120,17 +1133,31 @@ export function AdminDashboardClient({
         </div>
       </div>
 
-      {/* Sección Zona de Spoilers: Interruptor "Permitir ver resultados" */}
+      {/* Sección Zona de Spoilers: Interruptor "Permitir ver resultados" (Autorizado por Soporte / Super Admin) */}
       {isDrawn && (
         <div className="rounded-3xl border border-white/15 bg-black/35 p-5 shadow-xl backdrop-blur-md">
           <div className="flex items-center justify-between gap-4">
             <div>
-              <h3 className="text-sm font-extrabold text-white">
-                Permitir ver resultados
-              </h3>
-              <p className="text-xs text-amber-200/70">
-                Desactivado por defecto para mantener el secreto incluso para el
-                organizador.
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-extrabold text-white">
+                  Permitir ver resultados
+                </h3>
+                {allowView ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/25 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-300">
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    Autorizado por soporte
+                  </span>
+                ) : viewRequestedAt ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-300">
+                    <Clock className="h-3 w-3" />
+                    Pendiente de autorización
+                  </span>
+                ) : null}
+              </div>
+              <p className="mt-0.5 text-xs text-amber-200/70">
+                {allowView
+                  ? "Habilitado por soporte. Solo soporte puede activar o desactivar este permiso."
+                  : "Desactivado por defecto para mantener el secreto incluso para el organizador."}
               </p>
             </div>
 
@@ -1138,10 +1165,17 @@ export function AdminDashboardClient({
               type="button"
               role="switch"
               aria-checked={allowView}
-              disabled={togglingAllow}
-              onClick={() => handleToggleAllowView(!allowView)}
-              className={`relative inline-flex h-7 shrink-0 cursor-pointer items-center rounded-full p-1 transition-colors ${
-                allowView ? "bg-amber-400" : "bg-white/20"
+              disabled={allowView || requestingSupport}
+              onClick={handleRequestAllowView}
+              title={
+                allowView
+                  ? "Autorizado por soporte"
+                  : "Solicitar autorización a soporte"
+              }
+              className={`relative inline-flex h-7 shrink-0 items-center rounded-full p-1 transition-colors ${
+                allowView
+                  ? "cursor-default bg-emerald-400"
+                  : "cursor-pointer bg-white/20 hover:bg-white/30"
               }`}
               style={{ width: "52px" }}
             >
@@ -1152,6 +1186,56 @@ export function AdminDashboardClient({
               />
             </button>
           </div>
+
+          {/* Cuadro de contacto con Soporte cuando el organizador intenta habilitarlo */}
+          {!allowView && showSupportBox && (
+            <div className="animate-popIn mt-4 rounded-2xl border-2 border-amber-400/70 bg-gradient-to-b from-amber-950/70 to-black/60 p-4">
+              <div className="flex items-start gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-400/20 text-amber-300">
+                  <Lock className="h-5 w-5" />
+                </div>
+                <div className="flex-1 space-y-2">
+                  <p className="text-sm font-extrabold text-amber-200">
+                    Autorización de soporte requerida
+                  </p>
+                  <p className="text-xs leading-relaxed text-amber-100/90">
+                    Para mantener la transparencia del sorteo, ver los resultados
+                    requiere autorización de soporte. Contáctanos por WhatsApp
+                    para habilitarlo.
+                  </p>
+                  <p className="text-[11px] text-emerald-300 font-bold">
+                    ✓ Tu solicitud ya quedó registrada para el grupo{" "}
+                    <span className="text-white">&ldquo;{group.name}&rdquo;</span>{" "}
+                    (Ref: {group.id.slice(0, 8).toUpperCase()}).
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+                <a
+                  href={buildSupportViewResultsWhatsAppLink({
+                    groupName: group.name,
+                    groupId: group.id,
+                  })}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#25D366] px-4 py-3 text-xs font-extrabold text-emerald-950 shadow-md transition hover:brightness-105"
+                >
+                  <MessageCircle className="h-4 w-4 fill-emerald-950" />
+                  Contactar a soporte por WhatsApp (+56 9 3278 1669)
+                </a>
+
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-xs font-extrabold text-amber-200 transition hover:bg-white/20"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Ya me autorizaron
+                </button>
+              </div>
+            </div>
+          )}
 
           {allowView && (
             <div className="mt-4 border-t border-white/10 pt-4">
