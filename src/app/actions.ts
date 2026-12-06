@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase-admin";
 import { generateSecureToken, generateSattoloAssignments } from "@/lib/sattolo";
+import { isValidCurrencyCode } from "@/lib/format";
 import {
   newUuid,
   readLocalDb,
@@ -31,6 +32,7 @@ export interface ActionResponse<T = undefined> {
 export async function createGroupAction(input: {
   name: string;
   budgetAmount: number;
+  currency?: string | null;
   eventDate?: string | null;
   eventPlace?: string | null;
   notes?: string | null;
@@ -44,9 +46,12 @@ export async function createGroupAction(input: {
     }
 
     const budget = Number(input.budgetAmount);
-    if (isNaN(budget) || budget < 0) {
-      return { ok: false, error: "El presupuesto máximo debe ser un monto válido." };
+    if (isNaN(budget) || budget <= 0) {
+      return { ok: false, error: "Por favor ingresa un monto válido para el presupuesto." };
     }
+
+    const rawCurrency = input.currency?.trim().toUpperCase() || "USD";
+    const cleanCurrency = isValidCurrencyCode(rawCurrency) ? rawCurrency : "USD";
 
     const adminToken = generateSecureToken(24); // 48 hex chars
     const inviteToken = generateSecureToken(24); // 48 hex chars
@@ -61,7 +66,7 @@ export async function createGroupAction(input: {
         id: groupId,
         name: cleanName,
         budget_amount: Math.round(budget),
-        currency: "CLP",
+        currency: cleanCurrency,
         event_date: input.eventDate?.trim() || null,
         event_place: input.eventPlace?.trim() || null,
         notes: input.notes?.trim() || null,
@@ -106,7 +111,7 @@ export async function createGroupAction(input: {
       .insert({
         name: cleanName,
         budget_amount: Math.round(budget),
-        currency: "CLP",
+        currency: cleanCurrency,
         event_date: input.eventDate?.trim() || null,
         event_place: input.eventPlace?.trim() || null,
         notes: input.notes?.trim() || null,
@@ -126,7 +131,7 @@ export async function createGroupAction(input: {
         .insert({
           name: cleanName,
           budget_amount: Math.round(budget),
-          currency: "CLP",
+          currency: cleanCurrency,
           event_date: input.eventDate?.trim() || null,
           event_place: input.eventPlace?.trim() || null,
           notes: input.notes?.trim() || null,
@@ -333,6 +338,7 @@ export async function updateGroupDetailsAction(
   input: {
     name: string;
     budgetAmount: number;
+    currency?: string | null;
     eventDate?: string | null;
     eventPlace?: string | null;
     notes?: string | null;
@@ -347,13 +353,23 @@ export async function updateGroupDetailsAction(
       return { ok: false, error: "El nombre del grupo es obligatorio." };
     }
 
+    const budget = Math.max(0, Math.round(Number(input.budgetAmount) || 0));
+    if (budget <= 0) {
+      return { ok: false, error: "Ingresa un monto de presupuesto mayor a 0." };
+    }
+
+    const rawCurrency = input.currency?.trim().toUpperCase();
+    const cleanCurrency =
+      rawCurrency && isValidCurrencyCode(rawCurrency) ? rawCurrency : undefined;
+
     if (!isSupabaseConfigured()) {
       const db = await readLocalDb();
       const group = db.groups.find((g) => g.admin_token === adminToken);
       if (!group) return { ok: false, error: "Grupo no encontrado." };
 
       group.name = cleanName;
-      group.budget_amount = Math.max(0, Math.round(Number(input.budgetAmount) || 0));
+      group.budget_amount = budget;
+      if (cleanCurrency) group.currency = cleanCurrency;
       group.event_date = input.eventDate?.trim() || null;
       group.event_place = input.eventPlace?.trim() || null;
       group.notes = input.notes?.trim() || null;
@@ -374,15 +390,20 @@ export async function updateGroupDetailsAction(
       return { ok: false, error: "Grupo no encontrado." };
     }
 
+    const updatePayload: Record<string, unknown> = {
+      name: cleanName,
+      budget_amount: budget,
+      event_date: input.eventDate?.trim() || null,
+      event_place: input.eventPlace?.trim() || null,
+      notes: input.notes?.trim() || null,
+    };
+    if (cleanCurrency) {
+      updatePayload.currency = cleanCurrency;
+    }
+
     const { error } = await supabase
       .from("groups")
-      .update({
-        name: cleanName,
-        budget_amount: Math.max(0, Math.round(Number(input.budgetAmount) || 0)),
-        event_date: input.eventDate?.trim() || null,
-        event_place: input.eventPlace?.trim() || null,
-        notes: input.notes?.trim() || null,
-      })
+      .update(updatePayload)
       .eq("id", group.id);
 
     if (error) {

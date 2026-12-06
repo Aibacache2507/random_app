@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Gift,
@@ -16,14 +16,19 @@ import {
   UserPlus,
 } from "lucide-react";
 import { createGroupAction } from "@/app/actions";
-import { formatCLP, parseCLPInput } from "@/lib/format";
-
-const BUDGET_PRESETS = [10000, 15000, 20000, 30000];
+import {
+  SUPPORTED_CURRENCIES,
+  detectDefaultCurrency,
+  formatIntegerDigits,
+  getCurrencyConfig,
+  parseAmountInput,
+} from "@/lib/format";
 
 export function CreateGroupSection() {
   const [showForm, setShowForm] = useState(false);
   const [name, setName] = useState("");
-  const [budgetAmount, setBudgetAmount] = useState<number>(15000);
+  const [currency, setCurrency] = useState<string>("USD");
+  const [budgetAmount, setBudgetAmount] = useState<number | null>(null);
   const [eventDate, setEventDate] = useState("");
   const [eventPlace, setEventPlace] = useState("");
   const [notes, setNotes] = useState("");
@@ -41,8 +46,15 @@ export function CreateGroupSection() {
   const [createdGroupName, setCreatedGroupName] = useState<string>("");
   const [copied, setCopied] = useState(false);
 
+  // Detectar divisa automáticamente según país/zona horaria del navegador
+  useEffect(() => {
+    setCurrency(detectDefaultCurrency());
+  }, []);
+
+  const currentCurrencyCfg = getCurrencyConfig(currency);
+
   const handleBudgetChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = parseCLPInput(e.target.value);
+    const val = parseAmountInput(e.target.value);
     setBudgetAmount(val);
   };
 
@@ -52,6 +64,11 @@ export function CreateGroupSection() {
 
     if (!name.trim()) {
       setErrorMsg("Ingresa un nombre para el grupo (ej. Navidad Familia 2026).");
+      return;
+    }
+
+    if (budgetAmount === null || budgetAmount <= 0) {
+      setErrorMsg("Por favor ingresa el presupuesto máximo para los regalos.");
       return;
     }
 
@@ -67,6 +84,7 @@ export function CreateGroupSection() {
       const res = await createGroupAction({
         name,
         budgetAmount,
+        currency,
         eventDate: eventDate || null,
         eventPlace: eventPlace || null,
         notes: notes || null,
@@ -213,7 +231,7 @@ export function CreateGroupSection() {
             <div className="rounded-xl bg-black/20 p-2.5">
               <p className="font-bold text-amber-300">1. Crea el grupo</p>
               <p className="mt-0.5 text-[11px]">
-                Define monto en $ CLP, fecha y lugar.
+                Elige tu moneda, presupuesto, fecha y lugar.
               </p>
             </div>
             <div className="rounded-xl bg-black/20 p-2.5">
@@ -275,42 +293,54 @@ export function CreateGroupSection() {
           <input
             type="text"
             required
-            placeholder="Ej: Navidad Familia González 🎄 o Amigo Secreto Oficina"
+            placeholder="Ej: Navidad Familia 🎄 o Amigo Secreto Oficina"
             value={name}
             onChange={(e) => setName(e.target.value)}
             className="w-full rounded-2xl border border-white/20 bg-black/35 px-4 py-3.5 text-base text-white placeholder:text-white/40 focus:border-amber-400 focus:outline-none"
           />
         </div>
 
-        {/* Presupuesto máximo CLP formato $15.000 */}
+        {/* Divisa y Presupuesto máximo (sin valores prellenados) */}
         <div>
           <label className="mb-1.5 flex items-center gap-1.5 text-sm font-bold text-amber-100">
             <DollarSign className="h-4 w-4 text-amber-400" />
-            Presupuesto máximo (CLP) <span className="text-amber-400">*</span>
+            Presupuesto máximo <span className="text-amber-400">*</span>
           </label>
-          <input
-            type="text"
-            inputMode="numeric"
-            required
-            value={formatCLP(budgetAmount)}
-            onChange={handleBudgetChange}
-            className="w-full rounded-2xl border border-white/20 bg-black/35 px-4 py-3.5 text-lg font-extrabold text-amber-300 focus:border-amber-400 focus:outline-none"
-          />
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {BUDGET_PRESETS.map((preset) => (
-              <button
-                key={preset}
-                type="button"
-                onClick={() => setBudgetAmount(preset)}
-                className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
-                  budgetAmount === preset
-                    ? "bg-amber-400 text-red-950"
-                    : "border border-white/15 bg-white/5 text-amber-100 hover:bg-white/10"
-                }`}
-              >
-                {formatCLP(preset)}
-              </button>
-            ))}
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
+            <select
+              aria-label="Seleccionar divisa"
+              value={currency}
+              onChange={(e) => setCurrency(e.target.value)}
+              className="rounded-2xl border border-white/20 bg-black/45 px-3.5 py-3.5 text-sm font-bold text-amber-200 focus:border-amber-400 focus:outline-none sm:col-span-5"
+            >
+              {SUPPORTED_CURRENCIES.map((c) => (
+                <option
+                  key={c.code}
+                  value={c.code}
+                  className="bg-emerald-950 text-white"
+                >
+                  {c.flag} {c.name}
+                </option>
+              ))}
+            </select>
+
+            <div className="relative flex items-center sm:col-span-7">
+              <span className="pointer-events-none absolute left-4 text-base font-extrabold text-amber-400">
+                {currentCurrencyCfg.symbol}
+              </span>
+              <input
+                type="text"
+                inputMode="numeric"
+                required
+                placeholder="Ingresa el monto"
+                value={formatIntegerDigits(budgetAmount, currency)}
+                onChange={handleBudgetChange}
+                className="w-full rounded-2xl border border-white/20 bg-black/35 py-3.5 pl-12 pr-14 text-lg font-extrabold text-amber-300 placeholder:text-sm placeholder:font-normal placeholder:text-white/40 focus:border-amber-400 focus:outline-none"
+              />
+              <span className="pointer-events-none absolute right-4 text-xs font-extrabold text-amber-200/70">
+                {currency}
+              </span>
+            </div>
           </div>
         </div>
 
@@ -385,7 +415,7 @@ export function CreateGroupSection() {
               />
               <input
                 type="tel"
-                placeholder="Tu WhatsApp (opcional, +569...)"
+                placeholder="WhatsApp opcional (ej: +52..., +34..., +56...)"
                 value={organizerPhone}
                 onChange={(e) => setOrganizerPhone(e.target.value)}
                 className="w-full rounded-xl border border-white/20 bg-black/35 px-3.5 py-2.5 text-sm text-white placeholder:text-white/40 focus:border-amber-400 focus:outline-none"

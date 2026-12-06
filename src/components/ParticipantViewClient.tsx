@@ -24,8 +24,8 @@ import {
 import { updateParticipantProfileAndWishlistAction } from "@/app/actions";
 import {
   buildSelfSaveWhatsAppLink,
-  formatCLP,
   formatDateCL,
+  formatMoney,
 } from "@/lib/format";
 import { ParticipantPagePayload, WishlistItem } from "@/lib/types";
 
@@ -181,6 +181,7 @@ export function ParticipantViewClient({
     groupName: group.name,
     personalUrl: getPersonalFullUrl(),
     phone: myPhone,
+    currency: group.currency,
   });
 
   return (
@@ -335,7 +336,7 @@ export function ParticipantViewClient({
               <div>
                 <p className="text-amber-200/70">Presupuesto máximo</p>
                 <p className="text-sm font-extrabold text-amber-300">
-                  {formatCLP(group.budget_amount)} {group.currency}
+                  {formatMoney(group.budget_amount, group.currency)}
                 </p>
               </div>
             </div>
@@ -446,7 +447,7 @@ export function ParticipantViewClient({
                   setMyPhone(e.target.value);
                   setWishlistSaved(false);
                 }}
-                placeholder="Ej: +56 9 8765 4321"
+                placeholder="Ej: +52..., +34..., +56..., +57..."
                 className="w-full rounded-xl border border-white/20 bg-black/40 px-3.5 py-2.5 text-sm text-white placeholder:text-white/40 focus:border-amber-400 focus:outline-none"
               />
             </div>

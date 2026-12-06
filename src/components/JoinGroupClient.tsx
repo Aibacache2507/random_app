@@ -22,8 +22,8 @@ import {
 import { joinGroupViaInviteAction } from "@/app/actions";
 import {
   buildSelfSaveWhatsAppLink,
-  formatCLP,
   formatDateCL,
+  formatMoney,
 } from "@/lib/format";
 import { GroupJoinPayload, WishlistItem } from "@/lib/types";
 
@@ -156,6 +156,7 @@ export function JoinGroupClient({ data }: { data: GroupJoinPayload }) {
       groupName: group.name,
       personalUrl,
       phone,
+      currency: group.currency,
     });
 
     return (
@@ -268,7 +269,7 @@ export function JoinGroupClient({ data }: { data: GroupJoinPayload }) {
             <div>
               <p className="text-amber-200/70">Presupuesto máx.</p>
               <p className="text-sm font-extrabold text-amber-300">
-                {formatCLP(group.budget_amount)} {group.currency}
+                {formatMoney(group.budget_amount, group.currency)}
               </p>
             </div>
           </div>
@@ -331,7 +332,7 @@ export function JoinGroupClient({ data }: { data: GroupJoinPayload }) {
                 </label>
                 <input
                   type="tel"
-                  placeholder="Ej: +56 9 8765 4321"
+                  placeholder="Ej: +52..., +34..., +56..., +57..."
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
                   className="w-full rounded-xl border border-white/20 bg-black/40 px-3.5 py-3 text-sm text-white placeholder:text-white/40 focus:border-amber-400 focus:outline-none"

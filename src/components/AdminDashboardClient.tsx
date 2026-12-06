@@ -42,13 +42,15 @@ import {
   updateParticipantAction,
 } from "@/app/actions";
 import {
+  SUPPORTED_CURRENCIES,
   buildGroupInviteWhatsAppLink,
   buildPreDrawParticipantWhatsAppLink,
   buildSupportViewResultsWhatsAppLink,
   buildWhatsAppLink,
-  formatCLP,
   formatDateCL,
-  parseCLPInput,
+  formatIntegerDigits,
+  formatMoney,
+  parseAmountInput,
 } from "@/lib/format";
 import {
   AdminDashboardPayload,
@@ -95,7 +97,10 @@ export function AdminDashboardClient({
   // Estado edición de datos del grupo
   const [editingGroup, setEditingGroup] = useState(false);
   const [groupName, setGroupName] = useState(group.name);
-  const [groupBudget, setGroupBudget] = useState(group.budget_amount);
+  const [groupCurrency, setGroupCurrency] = useState(group.currency || "USD");
+  const [groupBudget, setGroupBudget] = useState<number | null>(
+    group.budget_amount
+  );
   const [groupDate, setGroupDate] = useState(group.event_date || "");
   const [groupPlace, setGroupPlace] = useState(group.event_place || "");
   const [groupNotes, setGroupNotes] = useState(group.notes || "");
@@ -287,7 +292,8 @@ export function AdminDashboardClient({
     try {
       const res = await updateGroupDetailsAction(adminToken, {
         name: groupName,
-        budgetAmount: groupBudget,
+        budgetAmount: groupBudget ?? 0,
+        currency: groupCurrency,
         eventDate: groupDate || null,
         eventPlace: groupPlace || null,
         notes: groupNotes || null,
@@ -425,7 +431,7 @@ export function AdminDashboardClient({
               <div>
                 <p className="text-amber-200/70">Presupuesto máx.</p>
                 <p className="text-sm font-extrabold text-amber-300">
-                  {formatCLP(group.budget_amount)} {group.currency}
+                  {formatMoney(group.budget_amount, group.currency)}
                 </p>
               </div>
             </div>
@@ -475,17 +481,39 @@ export function AdminDashboardClient({
                 className="w-full rounded-xl border border-white/20 bg-black/40 px-3 py-2 text-sm text-white"
               />
             </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-bold text-amber-100">
-                  Presupuesto (CLP)
+                  Divisa
+                </label>
+                <select
+                  value={groupCurrency}
+                  onChange={(e) => setGroupCurrency(e.target.value)}
+                  className="w-full rounded-xl border border-white/20 bg-black/40 px-3 py-2 text-sm font-bold text-amber-200"
+                >
+                  {SUPPORTED_CURRENCIES.map((c) => (
+                    <option
+                      key={c.code}
+                      value={c.code}
+                      className="bg-emerald-950 text-white"
+                    >
+                      {c.flag} {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-amber-100">
+                  Presupuesto ({groupCurrency})
                 </label>
                 <input
                   type="text"
                   inputMode="numeric"
-                  value={formatCLP(groupBudget)}
+                  required
+                  placeholder="Ingresa el monto"
+                  value={formatIntegerDigits(groupBudget, groupCurrency)}
                   onChange={(e) =>
-                    setGroupBudget(parseCLPInput(e.target.value))
+                    setGroupBudget(parseAmountInput(e.target.value))
                   }
                   className="w-full rounded-xl border border-white/20 bg-black/40 px-3 py-2 text-sm font-bold text-amber-300"
                 />
@@ -781,7 +809,7 @@ export function AdminDashboardClient({
             />
             <input
               type="tel"
-              placeholder="Teléfono WhatsApp (opcional, +569...)"
+              placeholder="WhatsApp opcional (ej: +52..., +34..., +56...)"
               value={newPhone}
               onChange={(e) => setNewPhone(e.target.value)}
               className="rounded-xl border border-white/20 bg-black/40 px-3.5 py-3 text-sm text-white placeholder:text-white/40 focus:border-amber-400 focus:outline-none sm:col-span-4"
@@ -813,12 +841,14 @@ export function AdminDashboardClient({
                     groupName: group.name,
                     personalUrl,
                     phone: p.phone,
+                    currency: group.currency,
                   })
                 : buildPreDrawParticipantWhatsAppLink({
                     participantName: p.name,
                     groupName: group.name,
                     personalUrl,
                     phone: p.phone,
+                    currency: group.currency,
                   });
 
               const isEditing = editingId === p.id;
@@ -846,7 +876,7 @@ export function AdminDashboardClient({
                           type="tel"
                           value={editPhone}
                           onChange={(e) => setEditPhone(e.target.value)}
-                          placeholder="Teléfono opcional (+569...)"
+                          placeholder="WhatsApp opcional (ej: +52..., +34..., +56...)"
                           className="rounded-xl border border-white/20 bg-black/50 px-3 py-2 text-sm text-white"
                         />
                       </div>

@@ -33,7 +33,7 @@ import {
   getSuperAdminDashboardAction,
   setGroupAllowAdminViewBySuperAdminAction,
 } from "@/app/actions";
-import { formatCLP, formatDateCL } from "@/lib/format";
+import { formatDateCL, formatMoney } from "@/lib/format";
 import {
   AssignmentPairView,
   SuperAdminDashboardPayload,
@@ -575,7 +575,7 @@ export function SuperAdminClient() {
                         <span>📅 Creado: {createdDateStr}</span>
                         <span className="inline-flex items-center gap-1 font-bold text-amber-300">
                           <DollarSign className="h-3.5 w-3.5" />
-                          {formatCLP(g.budget_amount)}
+                          {formatMoney(g.budget_amount, g.currency)}
                         </span>
                         {g.event_date && (
                           <span className="inline-flex items-center gap-1">
