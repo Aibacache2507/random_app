@@ -138,6 +138,167 @@ export const SUPPORTED_CURRENCIES: CurrencyOption[] = [
   },
 ];
 
+export interface CountryOption {
+  name: string;
+  defaultCurrency: string;
+}
+
+export const SUPPORTED_COUNTRIES: CountryOption[] = [
+  { name: "Chile", defaultCurrency: "CLP" },
+  { name: "México", defaultCurrency: "MXN" },
+  { name: "Argentina", defaultCurrency: "ARS" },
+  { name: "Colombia", defaultCurrency: "COP" },
+  { name: "Perú", defaultCurrency: "PEN" },
+  { name: "España", defaultCurrency: "EUR" },
+  { name: "Estados Unidos", defaultCurrency: "USD" },
+  { name: "Uruguay", defaultCurrency: "UYU" },
+  { name: "Ecuador", defaultCurrency: "USD" },
+  { name: "Venezuela", defaultCurrency: "VES" },
+  { name: "Brasil", defaultCurrency: "BRL" },
+  { name: "Bolivia", defaultCurrency: "BOB" },
+  { name: "Paraguay", defaultCurrency: "PYG" },
+  { name: "Costa Rica", defaultCurrency: "CRC" },
+  { name: "República Dominicana", defaultCurrency: "DOP" },
+  { name: "Guatemala", defaultCurrency: "GTQ" },
+  { name: "Panamá", defaultCurrency: "PAB" },
+  { name: "El Salvador", defaultCurrency: "USD" },
+  { name: "Honduras", defaultCurrency: "USD" },
+  { name: "Nicaragua", defaultCurrency: "USD" },
+  { name: "Puerto Rico", defaultCurrency: "USD" },
+  { name: "Canadá", defaultCurrency: "USD" },
+  { name: "Otro país (Europa)", defaultCurrency: "EUR" },
+  { name: "Otro país", defaultCurrency: "USD" },
+];
+
+export function getDefaultCurrencyForCountry(countryName: string): string {
+  const found = SUPPORTED_COUNTRIES.find(
+    (c) => c.name.toLowerCase() === countryName.trim().toLowerCase()
+  );
+  return found ? found.defaultCurrency : "USD";
+}
+
+/**
+ * Detecta el país sugerido según la zona horaria e idioma del navegador.
+ */
+export function detectDefaultCountry(): string {
+  if (typeof window === "undefined") return "";
+
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+    if (
+      tz === "America/Santiago" ||
+      tz === "America/Punta_Arenas" ||
+      tz === "Pacific/Easter"
+    ) {
+      return "Chile";
+    }
+    if (
+      tz.startsWith("America/Mexico") ||
+      tz === "America/Monterrey" ||
+      tz === "America/Cancun" ||
+      tz === "America/Tijuana" ||
+      tz === "America/Chihuahua" ||
+      tz === "America/Hermosillo" ||
+      tz === "America/Merida" ||
+      tz === "America/Mazatlan"
+    ) {
+      return "México";
+    }
+    if (
+      tz.startsWith("America/Argentina") ||
+      tz === "America/Buenos_Aires" ||
+      tz === "America/Cordoba" ||
+      tz === "America/Mendoza"
+    ) {
+      return "Argentina";
+    }
+    if (tz === "America/Bogota") return "Colombia";
+    if (tz === "America/Lima") return "Perú";
+    if (tz === "Europe/Madrid" || tz === "Atlantic/Canary") return "España";
+    if (tz === "America/Montevideo") return "Uruguay";
+    if (tz === "America/Guayaquil" || tz === "Pacific/Galapagos") return "Ecuador";
+    if (tz === "America/Caracas") return "Venezuela";
+    if (
+      tz === "America/Sao_Paulo" ||
+      tz === "America/Fortaleza" ||
+      tz === "America/Recife" ||
+      tz === "America/Manaus" ||
+      tz === "America/Belem" ||
+      tz === "America/Cuiaba"
+    ) {
+      return "Brasil";
+    }
+    if (tz === "America/La_Paz") return "Bolivia";
+    if (tz === "America/Asuncion") return "Paraguay";
+    if (tz === "America/Costa_Rica") return "Costa Rica";
+    if (tz === "America/Santo_Domingo") return "República Dominicana";
+    if (tz === "America/Guatemala") return "Guatemala";
+    if (tz === "America/Panama") return "Panamá";
+    if (tz === "America/El_Salvador") return "El Salvador";
+    if (tz === "America/Tegucigalpa") return "Honduras";
+    if (tz === "America/Managua") return "Nicaragua";
+    if (tz === "America/Puerto_Rico") return "Puerto Rico";
+    if (
+      tz === "America/Toronto" ||
+      tz === "America/Vancouver" ||
+      tz === "America/Montreal"
+    ) {
+      return "Canadá";
+    }
+    if (tz.startsWith("America/New_York") || tz.startsWith("America/Chicago") || tz.startsWith("America/Denver") || tz.startsWith("America/Los_Angeles")) {
+      return "Estados Unidos";
+    }
+    if (tz.startsWith("Europe/")) return "Otro país (Europa)";
+  } catch {
+    // ignore
+  }
+
+  try {
+    const langs = navigator.languages?.length
+      ? navigator.languages
+      : [navigator.language || ""];
+
+    const regionCountryMap: Record<string, string> = {
+      CL: "Chile",
+      MX: "México",
+      AR: "Argentina",
+      CO: "Colombia",
+      PE: "Perú",
+      ES: "España",
+      US: "Estados Unidos",
+      UY: "Uruguay",
+      EC: "Ecuador",
+      VE: "Venezuela",
+      BR: "Brasil",
+      BO: "Bolivia",
+      PY: "Paraguay",
+      CR: "Costa Rica",
+      DO: "República Dominicana",
+      GT: "Guatemala",
+      PA: "Panamá",
+      SV: "El Salvador",
+      HN: "Honduras",
+      NI: "Nicaragua",
+      PR: "Puerto Rico",
+      CA: "Canadá",
+    };
+
+    for (const lang of langs) {
+      const parts = lang.replace("_", "-").split("-");
+      if (parts.length >= 2) {
+        const region = parts[1].toUpperCase();
+        if (regionCountryMap[region]) {
+          return regionCountryMap[region];
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  return "";
+}
+
 export function getCurrencyConfig(code?: string | null): CurrencyOption {
   const normalized = (code || "USD").trim().toUpperCase();
   return (

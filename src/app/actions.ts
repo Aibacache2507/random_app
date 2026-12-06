@@ -12,6 +12,7 @@ import {
 import {
   AdminDashboardPayload,
   AssignmentPairView,
+  CountryUsageStat,
   GroupJoinPayload,
   ParticipantAdminView,
   ParticipantPagePayload,
@@ -31,6 +32,7 @@ export interface ActionResponse<T = undefined> {
  */
 export async function createGroupAction(input: {
   name: string;
+  country?: string | null;
   budgetAmount: number;
   currency?: string | null;
   eventDate?: string | null;
@@ -44,6 +46,8 @@ export async function createGroupAction(input: {
     if (!cleanName || cleanName.length < 2) {
       return { ok: false, error: "Por favor ingresa un nombre válido para el grupo." };
     }
+
+    const cleanCountry = input.country?.trim() || null;
 
     const budget = Number(input.budgetAmount);
     if (isNaN(budget) || budget <= 0) {
@@ -65,6 +69,7 @@ export async function createGroupAction(input: {
       db.groups.push({
         id: groupId,
         name: cleanName,
+        country: cleanCountry,
         budget_amount: Math.round(budget),
         currency: cleanCurrency,
         event_date: input.eventDate?.trim() || null,
@@ -105,11 +110,12 @@ export async function createGroupAction(input: {
 
     const supabase = getSupabaseAdmin();
 
-    // Intentar insertar con invite_token e invite_enabled
+    // Intentar insertar con country, invite_token e invite_enabled
     let { data: group, error: groupErr } = await supabase
       .from("groups")
       .insert({
         name: cleanName,
+        country: cleanCountry,
         budget_amount: Math.round(budget),
         currency: cleanCurrency,
         event_date: input.eventDate?.trim() || null,
@@ -124,7 +130,30 @@ export async function createGroupAction(input: {
       .select("id, name, admin_token")
       .single();
 
-    // Fallback si la tabla en Supabase no tenía invite_token aún
+    // Fallback si la columna country aún no existe en Supabase
+    if (groupErr) {
+      const retryNoCountry = await supabase
+        .from("groups")
+        .insert({
+          name: cleanName,
+          budget_amount: Math.round(budget),
+          currency: cleanCurrency,
+          event_date: input.eventDate?.trim() || null,
+          event_place: input.eventPlace?.trim() || null,
+          notes: input.notes?.trim() || null,
+          admin_token: adminToken,
+          invite_token: inviteToken,
+          invite_enabled: true,
+          allow_admin_view: false,
+          status: "draft",
+        })
+        .select("id, name, admin_token")
+        .single();
+      group = retryNoCountry.data;
+      groupErr = retryNoCountry.error;
+    }
+
+    // Fallback mínimo si tampoco tenía invite_token
     if (groupErr) {
       const fallbackRes = await supabase
         .from("groups")
@@ -235,7 +264,7 @@ export async function getAdminDashboardData(
   const { data: group, error: groupErr } = await supabase
     .from("groups")
     .select(
-      "id, name, budget_amount, currency, event_date, event_place, notes, invite_token, invite_enabled, allow_admin_view, view_results_requested_at, status, drawn_at, needs_redraw, created_at"
+      "id, name, country, budget_amount, currency, event_date, event_place, notes, invite_token, invite_enabled, allow_admin_view, view_results_requested_at, status, drawn_at, needs_redraw, created_at"
     )
     .eq("admin_token", adminToken)
     .single();
@@ -246,7 +275,7 @@ export async function getAdminDashboardData(
     const { data: fallbackGroup, error: fallbackErr } = await supabase
       .from("groups")
       .select(
-        "id, name, budget_amount, currency, event_date, event_place, notes, invite_token, invite_enabled, allow_admin_view, status, drawn_at, needs_redraw, created_at"
+        "id, name, budget_amount, currency, event_date, event_place, notes, invite_token, invite_enabled, allow_admin_view, view_results_requested_at, status, drawn_at, needs_redraw, created_at"
       )
       .eq("admin_token", adminToken)
       .single();
@@ -263,6 +292,7 @@ export async function getAdminDashboardData(
       if (minErr || !minFallback) return null;
       finalGroup = {
         ...minFallback,
+        country: null,
         invite_token: null,
         invite_enabled: minFallback.status !== "drawn",
         needs_redraw: false,
@@ -271,7 +301,7 @@ export async function getAdminDashboardData(
     } else {
       finalGroup = {
         ...fallbackGroup,
-        view_results_requested_at: null,
+        country: null,
       };
     }
   }
@@ -337,6 +367,7 @@ export async function updateGroupDetailsAction(
   adminToken: string,
   input: {
     name: string;
+    country?: string | null;
     budgetAmount: number;
     currency?: string | null;
     eventDate?: string | null;
@@ -358,6 +389,9 @@ export async function updateGroupDetailsAction(
       return { ok: false, error: "Ingresa un monto de presupuesto mayor a 0." };
     }
 
+    const cleanCountry =
+      input.country !== undefined ? input.country?.trim() || null : undefined;
+
     const rawCurrency = input.currency?.trim().toUpperCase();
     const cleanCurrency =
       rawCurrency && isValidCurrencyCode(rawCurrency) ? rawCurrency : undefined;
@@ -368,6 +402,7 @@ export async function updateGroupDetailsAction(
       if (!group) return { ok: false, error: "Grupo no encontrado." };
 
       group.name = cleanName;
+      if (cleanCountry !== undefined) group.country = cleanCountry;
       group.budget_amount = budget;
       if (cleanCurrency) group.currency = cleanCurrency;
       group.event_date = input.eventDate?.trim() || null;
@@ -390,7 +425,7 @@ export async function updateGroupDetailsAction(
       return { ok: false, error: "Grupo no encontrado." };
     }
 
-    const updatePayload: Record<string, unknown> = {
+    const basePayload: Record<string, unknown> = {
       name: cleanName,
       budget_amount: budget,
       event_date: input.eventDate?.trim() || null,
@@ -398,13 +433,26 @@ export async function updateGroupDetailsAction(
       notes: input.notes?.trim() || null,
     };
     if (cleanCurrency) {
-      updatePayload.currency = cleanCurrency;
+      basePayload.currency = cleanCurrency;
     }
 
-    const { error } = await supabase
+    const payloadWithCountry =
+      cleanCountry !== undefined
+        ? { ...basePayload, country: cleanCountry }
+        : basePayload;
+
+    let { error } = await supabase
       .from("groups")
-      .update(updatePayload)
+      .update(payloadWithCountry)
       .eq("id", group.id);
+
+    if (error && cleanCountry !== undefined) {
+      const retry = await supabase
+        .from("groups")
+        .update(basePayload)
+        .eq("id", group.id);
+      error = retry.error;
+    }
 
     if (error) {
       return { ok: false, error: "No se pudieron guardar los cambios del grupo." };
@@ -1727,44 +1775,60 @@ export async function getSuperAdminDashboardAction(
     let { data: groups, error: groupErr } = await supabase
       .from("groups")
       .select(
-        "id, name, budget_amount, currency, event_date, event_place, status, drawn_at, created_at, admin_token, invite_token, invite_enabled, allow_admin_view, view_results_requested_at"
+        "id, name, country, budget_amount, currency, event_date, event_place, status, drawn_at, created_at, admin_token, invite_token, invite_enabled, allow_admin_view, view_results_requested_at"
       )
       .order("created_at", { ascending: false });
 
     if (groupErr || !groups) {
-      const fallbackGroups = await supabase
+      const fallbackNoCountry = await supabase
         .from("groups")
         .select(
-          "id, name, budget_amount, currency, event_date, event_place, status, drawn_at, created_at, admin_token, invite_token, invite_enabled, allow_admin_view"
+          "id, name, budget_amount, currency, event_date, event_place, status, drawn_at, created_at, admin_token, invite_token, invite_enabled, allow_admin_view, view_results_requested_at"
         )
         .order("created_at", { ascending: false });
 
-      if (fallbackGroups.error || !fallbackGroups.data) {
-        const minGroups = await supabase
+      if (!fallbackNoCountry.error && fallbackNoCountry.data) {
+        groups = fallbackNoCountry.data.map((g) => ({
+          ...g,
+          country: null,
+        }));
+      } else {
+        const fallbackGroups = await supabase
           .from("groups")
           .select(
-            "id, name, budget_amount, currency, event_date, event_place, status, drawn_at, created_at, admin_token, allow_admin_view"
+            "id, name, budget_amount, currency, event_date, event_place, status, drawn_at, created_at, admin_token, invite_token, invite_enabled, allow_admin_view"
           )
           .order("created_at", { ascending: false });
 
-        if (minGroups.error || !minGroups.data) {
-          return {
-            ok: false,
-            error: "No se pudieron cargar los grupos desde Supabase.",
-          };
-        }
+        if (fallbackGroups.error || !fallbackGroups.data) {
+          const minGroups = await supabase
+            .from("groups")
+            .select(
+              "id, name, budget_amount, currency, event_date, event_place, status, drawn_at, created_at, admin_token, allow_admin_view"
+            )
+            .order("created_at", { ascending: false });
 
-        groups = minGroups.data.map((g) => ({
-          ...g,
-          invite_token: null,
-          invite_enabled: g.status !== "drawn",
-          view_results_requested_at: null,
-        }));
-      } else {
-        groups = fallbackGroups.data.map((g) => ({
-          ...g,
-          view_results_requested_at: null,
-        }));
+          if (minGroups.error || !minGroups.data) {
+            return {
+              ok: false,
+              error: "No se pudieron cargar los grupos desde Supabase.",
+            };
+          }
+
+          groups = minGroups.data.map((g) => ({
+            ...g,
+            country: null,
+            invite_token: null,
+            invite_enabled: g.status !== "drawn",
+            view_results_requested_at: null,
+          }));
+        } else {
+          groups = fallbackGroups.data.map((g) => ({
+            ...g,
+            country: null,
+            view_results_requested_at: null,
+          }));
+        }
       }
     }
 
@@ -2073,6 +2137,12 @@ function buildSuperAdminPayload(
   let draftGroups = 0;
   let pendingViewRequests = 0;
 
+  const countryStatsMap = new Map<
+    string,
+    { groups_count: number; participants_count: number }
+  >();
+  const distinctCountries = new Set<string>();
+
   const groupItems: SuperAdminGroupItem[] = rawGroups.map((g) => {
     if (g.status === "drawn") {
       drawnGroups++;
@@ -2087,9 +2157,28 @@ function buildSuperAdminPayload(
     }
 
     const gParts = partsByGroup.get(g.id) || [];
+    const countryLabel =
+      typeof g.country === "string" && g.country.trim()
+        ? g.country.trim()
+        : null;
+
+    if (countryLabel) {
+      distinctCountries.add(countryLabel);
+    }
+
+    const statKey = countryLabel || "Sin país (anteriores)";
+    const currentStat = countryStatsMap.get(statKey) || {
+      groups_count: 0,
+      participants_count: 0,
+    };
+    currentStat.groups_count += 1;
+    currentStat.participants_count += gParts.length;
+    countryStatsMap.set(statKey, currentStat);
+
     return {
       id: g.id,
       name: g.name,
+      country: countryLabel,
       budget_amount: g.budget_amount,
       currency: g.currency || "CLP",
       event_date: g.event_date || null,
@@ -2111,6 +2200,21 @@ function buildSuperAdminPayload(
     };
   });
 
+  const countriesBreakdown: CountryUsageStat[] = Array.from(
+    countryStatsMap.entries()
+  )
+    .map(([country, stats]) => ({
+      country,
+      groups_count: stats.groups_count,
+      participants_count: stats.participants_count,
+    }))
+    .sort((a, b) => {
+      if (b.groups_count !== a.groups_count) {
+        return b.groups_count - a.groups_count;
+      }
+      return b.participants_count - a.participants_count;
+    });
+
   return {
     kpis: {
       total_groups: rawGroups.length,
@@ -2122,7 +2226,9 @@ function buildSuperAdminPayload(
       participants_viewed_draw: viewedDrawCount,
       total_wishes: totalWishes,
       pending_view_requests: pendingViewRequests,
+      countries_count: distinctCountries.size,
     },
+    countries_breakdown: countriesBreakdown,
     groups: groupItems,
   };
 }

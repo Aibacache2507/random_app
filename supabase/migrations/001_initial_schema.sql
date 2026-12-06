@@ -11,6 +11,7 @@ CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 CREATE TABLE IF NOT EXISTS public.groups (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   name TEXT NOT NULL CHECK (char_length(trim(name)) > 0),
+  country TEXT NULL,
   budget_amount INTEGER NOT NULL DEFAULT 15000 CHECK (budget_amount >= 0),
   currency TEXT NOT NULL DEFAULT 'CLP',
   event_date DATE NULL,
@@ -32,6 +33,7 @@ ALTER TABLE public.groups ADD COLUMN IF NOT EXISTS invite_token TEXT UNIQUE;
 ALTER TABLE public.groups ADD COLUMN IF NOT EXISTS invite_enabled BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE public.groups ADD COLUMN IF NOT EXISTS needs_redraw BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE public.groups ADD COLUMN IF NOT EXISTS view_results_requested_at TIMESTAMPTZ NULL;
+ALTER TABLE public.groups ADD COLUMN IF NOT EXISTS country TEXT NULL;
 
 -- 2. Tabla de Participantes (participants)
 CREATE TABLE IF NOT EXISTS public.participants (

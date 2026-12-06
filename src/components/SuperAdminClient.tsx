@@ -26,6 +26,7 @@ import {
   BellRing,
   ShieldAlert,
   X,
+  Globe,
 } from "lucide-react";
 import {
   deleteGroupBySuperAdminAction,
@@ -269,7 +270,7 @@ export function SuperAdminClient() {
     );
   }
 
-  const { kpis, groups } = dashboard;
+  const { kpis, countries_breakdown, groups } = dashboard;
   const origin = getOrigin();
 
   const pendingRequestGroups = groups.filter(
@@ -283,6 +284,7 @@ export function SuperAdminClient() {
     const matchGroup =
       g.name.toLowerCase().includes(q) ||
       shortRef.includes(q) ||
+      (g.country && g.country.toLowerCase().includes(q)) ||
       (g.event_place && g.event_place.toLowerCase().includes(q));
     const matchParticipant = g.participants.some(
       (p) =>
@@ -388,6 +390,59 @@ export function SuperAdminClient() {
             </p>
           </div>
         </div>
+
+        {/* Desglose de Uso por País */}
+        {countries_breakdown && countries_breakdown.length > 0 && (
+          <div className="mt-4 rounded-2xl border border-white/15 bg-black/35 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-amber-300">
+                <Globe className="h-4 w-4" />
+                <span className="text-xs font-extrabold uppercase tracking-wider">
+                  Uso por País ({kpis.countries_count} país
+                  {kpis.countries_count === 1 ? "" : "es"} identificado
+                  {kpis.countries_count === 1 ? "" : "s"})
+                </span>
+              </div>
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery("")}
+                  className="text-[11px] font-bold text-amber-200/80 underline hover:text-white"
+                >
+                  Limpiar filtro
+                </button>
+              )}
+            </div>
+
+            <div className="mt-3 flex flex-wrap gap-2">
+              {countries_breakdown.map((item) => {
+                const isHistoric = item.country === "Sin país (anteriores)";
+                return (
+                  <button
+                    key={item.country}
+                    type="button"
+                    onClick={() =>
+                      setSearchQuery(isHistoric ? "" : item.country)
+                    }
+                    className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-left text-xs transition hover:border-amber-400/50 hover:bg-white/10"
+                  >
+                    <span className="font-extrabold text-white">
+                      🌎 {item.country}
+                    </span>
+                    <span className="rounded-md bg-amber-400/20 px-1.5 py-0.5 text-[11px] font-bold text-amber-300">
+                      {item.groups_count} grupo
+                      {item.groups_count === 1 ? "" : "s"}
+                    </span>
+                    <span className="text-[11px] text-emerald-300 font-semibold">
+                      ({item.participants_count} usuario
+                      {item.participants_count === 1 ? "" : "s"})
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Banner Destacado de Solicitudes Pendientes para "Ver Resultados" */}
@@ -491,7 +546,7 @@ export function SuperAdminClient() {
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-amber-300/70" />
             <input
               type="text"
-              placeholder="Buscar grupo, Ref o persona..."
+              placeholder="Buscar grupo, país, Ref o persona..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full rounded-xl border border-white/20 bg-black/40 py-2 pl-9 pr-3 text-xs text-white placeholder:text-white/40 focus:border-amber-400 focus:outline-none"
@@ -544,6 +599,11 @@ export function SuperAdminClient() {
                         <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-amber-200/80">
                           Ref: {g.id.slice(0, 8).toUpperCase()}
                         </span>
+                        {g.country && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-amber-300/30 bg-amber-400/15 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-200">
+                            🌎 {g.country}
+                          </span>
+                        )}
                         {g.status === "drawn" ? (
                           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/25 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-300">
                             <CheckCircle2 className="h-3 w-3" />

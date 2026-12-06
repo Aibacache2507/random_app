@@ -30,6 +30,7 @@ import {
   Lock,
   ShieldCheck,
   RefreshCw,
+  Globe,
 } from "lucide-react";
 import {
   addParticipantAction,
@@ -42,6 +43,7 @@ import {
   updateParticipantAction,
 } from "@/app/actions";
 import {
+  SUPPORTED_COUNTRIES,
   SUPPORTED_CURRENCIES,
   buildGroupInviteWhatsAppLink,
   buildPreDrawParticipantWhatsAppLink,
@@ -97,6 +99,7 @@ export function AdminDashboardClient({
   // Estado edición de datos del grupo
   const [editingGroup, setEditingGroup] = useState(false);
   const [groupName, setGroupName] = useState(group.name);
+  const [groupCountry, setGroupCountry] = useState(group.country || "");
   const [groupCurrency, setGroupCurrency] = useState(group.currency || "USD");
   const [groupBudget, setGroupBudget] = useState<number | null>(
     group.budget_amount
@@ -292,6 +295,7 @@ export function AdminDashboardClient({
     try {
       const res = await updateGroupDetailsAction(adminToken, {
         name: groupName,
+        country: groupCountry || null,
         budgetAmount: groupBudget ?? 0,
         currency: groupCurrency,
         eventDate: groupDate || null,
@@ -447,7 +451,7 @@ export function AdminDashboardClient({
             <div className="flex items-center gap-2">
               <MapPin className="h-4 w-4 shrink-0 text-amber-400" />
               <div>
-                <p className="text-amber-200/70">Lugar</p>
+                <p className="text-amber-200/70">Lugar{group.country ? ` (${group.country})` : ""}</p>
                 <p className="font-bold text-white">
                   {group.event_place || "Por definir"}
                 </p>
@@ -469,17 +473,43 @@ export function AdminDashboardClient({
             <h3 className="text-sm font-bold text-amber-300">
               Editar datos del grupo
             </h3>
-            <div>
-              <label className="mb-1 block text-xs font-bold text-amber-100">
-                Nombre del grupo
-              </label>
-              <input
-                type="text"
-                required
-                value={groupName}
-                onChange={(e) => setGroupName(e.target.value)}
-                className="w-full rounded-xl border border-white/20 bg-black/40 px-3 py-2 text-sm text-white"
-              />
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-bold text-amber-100">
+                  Nombre del grupo
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={groupName}
+                  onChange={(e) => setGroupName(e.target.value)}
+                  className="w-full rounded-xl border border-white/20 bg-black/40 px-3 py-2 text-sm text-white"
+                />
+              </div>
+              <div>
+                <label className="mb-1 flex items-center gap-1 text-xs font-bold text-amber-100">
+                  <Globe className="h-3.5 w-3.5 text-amber-400" />
+                  País
+                </label>
+                <select
+                  value={groupCountry}
+                  onChange={(e) => setGroupCountry(e.target.value)}
+                  className="w-full rounded-xl border border-white/20 bg-black/40 px-3 py-2 text-sm font-bold text-amber-200"
+                >
+                  <option value="" className="bg-emerald-950 text-white/60">
+                    Selecciona país...
+                  </option>
+                  {SUPPORTED_COUNTRIES.map((c) => (
+                    <option
+                      key={c.name}
+                      value={c.name}
+                      className="bg-emerald-950 text-white"
+                    >
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>

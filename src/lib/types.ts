@@ -9,6 +9,7 @@ export interface WishlistItem {
 export interface GroupData {
   id: string;
   name: string;
+  country?: string | null;
   budget_amount: number;
   currency: string;
   event_date: string | null;
@@ -97,6 +98,7 @@ export interface GroupJoinPayload {
 export interface SuperAdminGroupItem {
   id: string;
   name: string;
+  country: string | null;
   budget_amount: number;
   currency: string;
   event_date: string | null;
@@ -116,6 +118,12 @@ export interface SuperAdminGroupItem {
   participants: ParticipantAdminView[];
 }
 
+export interface CountryUsageStat {
+  country: string;
+  groups_count: number;
+  participants_count: number;
+}
+
 export interface SuperAdminDashboardPayload {
   kpis: {
     total_groups: number;
@@ -127,6 +135,8 @@ export interface SuperAdminDashboardPayload {
     participants_viewed_draw: number;
     total_wishes: number;
     pending_view_requests: number;
+    countries_count: number;
   };
+  countries_breakdown: CountryUsageStat[];
   groups: SuperAdminGroupItem[];
 }

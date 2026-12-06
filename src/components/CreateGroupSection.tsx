@@ -14,19 +14,24 @@ import {
   ArrowRight,
   ShieldAlert,
   UserPlus,
+  Globe,
 } from "lucide-react";
 import { createGroupAction } from "@/app/actions";
 import {
+  SUPPORTED_COUNTRIES,
   SUPPORTED_CURRENCIES,
+  detectDefaultCountry,
   detectDefaultCurrency,
   formatIntegerDigits,
   getCurrencyConfig,
+  getDefaultCurrencyForCountry,
   parseAmountInput,
 } from "@/lib/format";
 
 export function CreateGroupSection() {
   const [showForm, setShowForm] = useState(false);
   const [name, setName] = useState("");
+  const [country, setCountry] = useState<string>("");
   const [currency, setCurrency] = useState<string>("USD");
   const [budgetAmount, setBudgetAmount] = useState<number | null>(null);
   const [eventDate, setEventDate] = useState("");
@@ -46,12 +51,26 @@ export function CreateGroupSection() {
   const [createdGroupName, setCreatedGroupName] = useState<string>("");
   const [copied, setCopied] = useState(false);
 
-  // Detectar divisa automáticamente según país/zona horaria del navegador
+  // Detectar país y divisa automáticamente según zona horaria/idioma del navegador
   useEffect(() => {
-    setCurrency(detectDefaultCurrency());
+    const detectedCountry = detectDefaultCountry();
+    if (detectedCountry) {
+      setCountry(detectedCountry);
+      setCurrency(getDefaultCurrencyForCountry(detectedCountry));
+    } else {
+      setCurrency(detectDefaultCurrency());
+    }
   }, []);
 
   const currentCurrencyCfg = getCurrencyConfig(currency);
+
+  const handleCountryChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const selected = e.target.value;
+    setCountry(selected);
+    if (selected) {
+      setCurrency(getDefaultCurrencyForCountry(selected));
+    }
+  };
 
   const handleBudgetChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = parseAmountInput(e.target.value);
@@ -64,6 +83,11 @@ export function CreateGroupSection() {
 
     if (!name.trim()) {
       setErrorMsg("Ingresa un nombre para el grupo (ej. Navidad Familia 2026).");
+      return;
+    }
+
+    if (!country.trim()) {
+      setErrorMsg("Por favor selecciona tu país.");
       return;
     }
 
@@ -83,6 +107,7 @@ export function CreateGroupSection() {
     try {
       const res = await createGroupAction({
         name,
+        country,
         budgetAmount,
         currency,
         eventDate: eventDate || null,
@@ -285,19 +310,48 @@ export function CreateGroupSection() {
       )}
 
       <form onSubmit={handleSubmit} className="space-y-4">
-        {/* Nombre del grupo */}
-        <div>
-          <label className="mb-1.5 block text-sm font-bold text-amber-100">
-            Nombre del grupo <span className="text-amber-400">*</span>
-          </label>
-          <input
-            type="text"
-            required
-            placeholder="Ej: Navidad Familia 🎄 o Amigo Secreto Oficina"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            className="w-full rounded-2xl border border-white/20 bg-black/35 px-4 py-3.5 text-base text-white placeholder:text-white/40 focus:border-amber-400 focus:outline-none"
-          />
+        {/* Nombre del grupo y País */}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
+          <div className="sm:col-span-7">
+            <label className="mb-1.5 block text-sm font-bold text-amber-100">
+              Nombre del grupo <span className="text-amber-400">*</span>
+            </label>
+            <input
+              type="text"
+              required
+              placeholder="Ej: Navidad Familia 🎄 o Amigo Secreto Oficina"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="w-full rounded-2xl border border-white/20 bg-black/35 px-4 py-3.5 text-base text-white placeholder:text-white/40 focus:border-amber-400 focus:outline-none"
+            />
+          </div>
+
+          <div className="sm:col-span-5">
+            <label className="mb-1.5 flex items-center gap-1.5 text-sm font-bold text-amber-100">
+              <Globe className="h-4 w-4 text-amber-400" />
+              País <span className="text-amber-400">*</span>
+            </label>
+            <select
+              required
+              aria-label="Seleccionar país"
+              value={country}
+              onChange={handleCountryChange}
+              className="w-full rounded-2xl border border-white/20 bg-black/45 px-3.5 py-3.5 text-sm font-bold text-amber-200 focus:border-amber-400 focus:outline-none"
+            >
+              <option value="" disabled className="bg-emerald-950 text-white/60">
+                Selecciona tu país...
+              </option>
+              {SUPPORTED_COUNTRIES.map((c) => (
+                <option
+                  key={c.name}
+                  value={c.name}
+                  className="bg-emerald-950 text-white"
+                >
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
 
         {/* Divisa y Presupuesto máximo (sin valores prellenados) */}

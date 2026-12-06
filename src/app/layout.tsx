@@ -1,5 +1,4 @@
 import type { Metadata, Viewport } from "next";
-import Link from "next/link";
 import { MessageCircle } from "lucide-react";
 import "./globals.css";
 import { SnowfallBackground } from "@/components/SnowfallBackground";
@@ -90,12 +89,6 @@ export default function RootLayout({
                   <MessageCircle className="h-3.5 w-3.5" />
                   ¿Dudas o perdiste tu link? WhatsApp +56 9 3278 1669
                 </a>
-                <Link
-                  href="/super-admin"
-                  className="text-[11px] font-semibold text-amber-200/40 transition hover:text-amber-200/80"
-                >
-                  Super Admin
-                </Link>
               </div>
             </div>
           </footer>
