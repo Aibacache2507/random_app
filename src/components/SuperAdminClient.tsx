@@ -22,7 +22,7 @@ import {
   Eye,
   EyeOff,
   Calendar,
-  DollarSign,
+  Coins,
   BellRing,
   ShieldAlert,
   X,
@@ -634,7 +634,7 @@ export function SuperAdminClient() {
                       <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-amber-200/75">
                         <span>📅 Creado: {createdDateStr}</span>
                         <span className="inline-flex items-center gap-1 font-bold text-amber-300">
-                          <DollarSign className="h-3.5 w-3.5" />
+                          <Coins className="h-3.5 w-3.5" />
                           {formatMoney(g.budget_amount, g.currency)}
                         </span>
                         {g.event_date && (

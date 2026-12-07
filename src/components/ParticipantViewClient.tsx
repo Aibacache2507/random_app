@@ -7,7 +7,7 @@ import {
   Sparkles,
   Calendar,
   MapPin,
-  DollarSign,
+  Coins,
   Plus,
   Trash2,
   ExternalLink,
@@ -332,7 +332,7 @@ export function ParticipantViewClient({
           </p>
           <div className="grid grid-cols-1 gap-2.5 rounded-2xl bg-black/30 p-3.5 text-xs sm:grid-cols-3">
             <div className="flex items-center gap-2.5">
-              <DollarSign className="h-5 w-5 shrink-0 text-amber-400" />
+              <Coins className="h-5 w-5 shrink-0 text-amber-400" />
               <div>
                 <p className="text-amber-200/70">Presupuesto máximo</p>
                 <p className="text-sm font-extrabold text-amber-300">

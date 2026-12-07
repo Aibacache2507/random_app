@@ -7,7 +7,7 @@ import {
   Calendar,
   MapPin,
   FileText,
-  DollarSign,
+  Coins,
   Copy,
   Check,
   Sparkles,
@@ -357,7 +357,7 @@ export function CreateGroupSection() {
         {/* Divisa y Presupuesto máximo (sin valores prellenados) */}
         <div>
           <label className="mb-1.5 flex items-center gap-1.5 text-sm font-bold text-amber-100">
-            <DollarSign className="h-4 w-4 text-amber-400" />
+            <Coins className="h-4 w-4 text-amber-400" />
             Presupuesto máximo <span className="text-amber-400">*</span>
           </label>
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">

@@ -6,7 +6,7 @@ import {
   Gift,
   Calendar,
   MapPin,
-  DollarSign,
+  Coins,
   Plus,
   Trash2,
   Link as LinkIcon,
@@ -265,7 +265,7 @@ export function JoinGroupClient({ data }: { data: GroupJoinPayload }) {
         {/* Datos del evento */}
         <div className="mt-5 grid grid-cols-1 gap-2.5 rounded-2xl bg-black/30 p-3.5 text-xs sm:grid-cols-3">
           <div className="flex items-center gap-2">
-            <DollarSign className="h-4 w-4 shrink-0 text-amber-400" />
+            <Coins className="h-4 w-4 shrink-0 text-amber-400" />
             <div>
               <p className="text-amber-200/70">Presupuesto máx.</p>
               <p className="text-sm font-extrabold text-amber-300">
