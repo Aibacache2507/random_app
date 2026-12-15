@@ -4,10 +4,10 @@ import { RandomEnaexClient } from "@/components/RandomEnaexClient";
 
 export const metadata: Metadata = {
   title: {
-    absolute: "Random Enaex | Selección y Tómbola Aleatoria",
+    absolute: "Enaex | Selección Aleatoria - Control Alcohol y Drogas",
   },
   description:
-    "Sorteador aleatorio, tómbola de seleccionados y generador de equipos para actividades y reuniones de Enaex.",
+    "Sistema de selección aleatoria individual para Control Alcohol y Drogas - Enaex.",
   robots: {
     index: false,
     follow: false,
@@ -18,9 +18,9 @@ export const metadata: Metadata = {
     },
   },
   openGraph: {
-    title: "Random Enaex | Selección Aleatoria Oficial",
+    title: "Enaex | Selección Aleatoria - Control Alcohol y Drogas",
     description:
-      "Tómbola aleatoria de seleccionados, orden de turnos y formación de equipos.",
+      "Sistema de selección aleatoria individual sin repetición para Control Alcohol y Drogas.",
     type: "website",
     locale: "es_CL",
   },
