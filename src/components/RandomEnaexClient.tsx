@@ -14,7 +14,6 @@ import {
   FileSpreadsheet,
   UserCheck,
   ShieldCheck,
-  X,
   AlertCircle,
 } from "lucide-react";
 
@@ -283,10 +282,6 @@ export function RandomEnaexClient() {
     }
   };
 
-  const handleDeleteParticipant = (id: string) => {
-    setParticipants((prev) => prev.filter((p) => p.id !== id));
-  };
-
   const handleResetSelectionStatus = () => {
     if (
       !window.confirm(
@@ -530,17 +525,6 @@ export function RandomEnaexClient() {
                       </span>
                     )}
                   </div>
-
-                  {!p.selected && (
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteParticipant(p.id)}
-                      title="Quitar participante"
-                      className="rounded-lg p-1 text-slate-400 transition hover:bg-red-50 hover:text-[#E30613]"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  )}
                 </div>
               ))
             )}
