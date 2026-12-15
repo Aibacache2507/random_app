@@ -4,10 +4,10 @@ import { RandomEnaexClient } from "@/components/RandomEnaexClient";
 
 export const metadata: Metadata = {
   title: {
-    absolute: "Random Enaex | Sorteador y Tómbola Aleatoria",
+    absolute: "Random Enaex | Selección y Tómbola Aleatoria",
   },
   description:
-    "Sorteador aleatorio, tómbola de ganadores y generador de equipos para actividades y eventos de Enaex.",
+    "Sorteador aleatorio, tómbola de seleccionados y generador de equipos para actividades y reuniones de Enaex.",
   robots: {
     index: false,
     follow: false,
@@ -18,9 +18,9 @@ export const metadata: Metadata = {
     },
   },
   openGraph: {
-    title: "Random Enaex | Sorteador y Tómbola Oficial",
+    title: "Random Enaex | Selección Aleatoria Oficial",
     description:
-      "Tómbola aleatoria de ganadores, orden de turnos y formación de equipos.",
+      "Tómbola aleatoria de seleccionados, orden de turnos y formación de equipos.",
     type: "website",
     locale: "es_CL",
   },

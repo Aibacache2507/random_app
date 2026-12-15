@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import confetti from "canvas-confetti";
 import {
   Sparkles,
-  Trophy,
+  Award,
   Users,
   Trash2,
   Plus,
@@ -22,21 +22,21 @@ import {
   ListOrdered,
   LayoutGrid,
   X,
-  Gift,
+  Tag,
   UserCheck,
 } from "lucide-react";
 
 interface ParticipantEntry {
   id: string;
   name: string;
-  excluded: boolean; // true cuando ya salió ganador y se descontó de la tómbola
+  excluded: boolean; // true cuando ya salió seleccionado y se descontó de la tómbola
 }
 
-interface WinnerRecord {
+interface SelectedRecord {
   id: string;
   order: number;
   name: string;
-  prize: string;
+  reason: string;
   timestamp: string;
   alAgua?: boolean;
 }
@@ -74,7 +74,7 @@ function secureShuffle<T>(items: T[]): T[] {
 
 export function RandomEnaexClient() {
   // Configuración general
-  const [eventTitle, setEventTitle] = useState("Sorteo Enaex");
+  const [eventTitle, setEventTitle] = useState("Random Enaex");
   const [activeTab, setActiveTab] = useState<"tombola" | "groups">("tombola");
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -86,16 +86,18 @@ export function RandomEnaexClient() {
   const [bulkText, setBulkText] = useState("");
 
   // Configuración Tómbola
-  const [prizeLabel, setPrizeLabel] = useState("");
-  const [winnersPerDraw, setWinnersPerDraw] = useState<number>(1);
-  const [removeWinnerFromPool, setRemoveWinnerFromPool] = useState(true);
+  const [reasonLabel, setReasonLabel] = useState("");
+  const [selectedPerDraw, setSelectedPerDraw] = useState<number>(1);
+  const [removeSelectedFromPool, setRemoveSelectedFromPool] = useState(true);
 
   // Estado del giro / animación
   const [isSpinning, setIsSpinning] = useState(false);
   const [rollingName, setRollingName] = useState<string>("");
-  const [currentWinners, setCurrentWinners] = useState<ParticipantEntry[]>([]);
-  const [currentDrawPrize, setCurrentDrawPrize] = useState<string>("");
-  const [history, setHistory] = useState<WinnerRecord[]>([]);
+  const [currentSelected, setCurrentSelected] = useState<ParticipantEntry[]>(
+    []
+  );
+  const [currentDrawReason, setCurrentDrawReason] = useState<string>("");
+  const [history, setHistory] = useState<SelectedRecord[]>([]);
   const [copiedHistory, setCopiedHistory] = useState(false);
 
   // Estado Modo Orden / Equipos
@@ -122,10 +124,18 @@ export function RandomEnaexClient() {
           setParticipants(parsed.participants);
         }
         if (Array.isArray(parsed.history)) {
-          setHistory(parsed.history);
+          // Compatibilidad si había registros previos con campo prize
+          setHistory(
+            parsed.history.map((item: SelectedRecord & { prize?: string }) => ({
+              ...item,
+              reason: item.reason ?? item.prize ?? "",
+            }))
+          );
         }
-        if (typeof parsed.removeWinnerFromPool === "boolean") {
-          setRemoveWinnerFromPool(parsed.removeWinnerFromPool);
+        if (typeof parsed.removeSelectedFromPool === "boolean") {
+          setRemoveSelectedFromPool(parsed.removeSelectedFromPool);
+        } else if (typeof parsed.removeWinnerFromPool === "boolean") {
+          setRemoveSelectedFromPool(parsed.removeWinnerFromPool);
         }
       }
     } catch {
@@ -145,13 +155,13 @@ export function RandomEnaexClient() {
           eventTitle,
           participants,
           history,
-          removeWinnerFromPool,
+          removeSelectedFromPool,
         })
       );
     } catch {
       // ignore
     }
-  }, [eventTitle, participants, history, removeWinnerFromPool]);
+  }, [eventTitle, participants, history, removeSelectedFromPool]);
 
   // Escuchar cambios de pantalla completa
   useEffect(() => {
@@ -203,11 +213,11 @@ export function RandomEnaexClient() {
     }
   };
 
-  const playWinnerFanfare = () => {
+  const playRevealFanfare = () => {
     const ctx = getAudioContext();
     if (!ctx) return;
     try {
-      const notes = [523.25, 659.25, 783.99, 1046.5]; // C5, E5, G5, C6
+      const notes = [523.25, 659.25, 783.99, 1046.5];
       notes.forEach((freq, idx) => {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
@@ -228,7 +238,7 @@ export function RandomEnaexClient() {
 
   const triggerEnaexConfetti = () => {
     try {
-      const colors = ["#E30613", "#FFFFFF", "#F59E0B", "#FF3B47", "#CBD5E1"];
+      const colors = ["#E30613", "#B8000B", "#F59E0B", "#1E293B", "#FF4D57"];
       confetti({
         particleCount: 95,
         spread: 80,
@@ -276,7 +286,6 @@ export function RandomEnaexClient() {
     const clean = singleName.trim();
     if (!clean) return;
 
-    // Permitir también si pegan varios separados por coma en el input rápido
     const parts = clean
       .split(/[\n,;]+/)
       .map((s) => s.trim())
@@ -331,14 +340,14 @@ export function RandomEnaexClient() {
 
   const handleRestoreAllToPool = () => {
     setParticipants((prev) => prev.map((p) => ({ ...p, excluded: false })));
-    setCurrentWinners([]);
+    setCurrentSelected([]);
   };
 
   const handleClearParticipants = () => {
     if (participants.length === 0) return;
     if (!window.confirm("¿Vaciar toda la lista de participantes?")) return;
     setParticipants([]);
-    setCurrentWinners([]);
+    setCurrentSelected([]);
     setShuffledOrder([]);
     setGeneratedTeams([]);
   };
@@ -358,14 +367,14 @@ export function RandomEnaexClient() {
     const pool = overridePool ?? activePool;
     if (pool.length === 0 || isSpinning) return;
 
-    const count = Math.min(Math.max(1, winnersPerDraw), pool.length);
+    const count = Math.min(Math.max(1, selectedPerDraw), pool.length);
     const shuffled = secureShuffle(pool);
-    const selectedWinners = shuffled.slice(0, count);
-    const drawPrize = prizeLabel.trim();
+    const chosenList = shuffled.slice(0, count);
+    const drawReason = reasonLabel.trim();
 
     setIsSpinning(true);
-    setCurrentWinners([]);
-    setCurrentDrawPrize(drawPrize);
+    setCurrentSelected([]);
+    setCurrentDrawReason(drawReason);
 
     // Secuencia de desaceleración (28 pasos ~ 2.6 segundos)
     const totalSteps = 28;
@@ -378,16 +387,15 @@ export function RandomEnaexClient() {
         setRollingName(randomPreview.name);
         playTickSound(440 + (step % 5) * 35);
 
-        // Desaceleración progresiva tipo ruleta real
         const progress = step / totalSteps;
         const delay = Math.round(45 + Math.pow(progress, 2.4) * 240);
         setTimeout(nextTick, delay);
       } else {
-        // ¡Revelar ganador(es)!
-        setRollingName(selectedWinners[0].name);
+        // ¡Revelar seleccionado(s)!
+        setRollingName(chosenList[0].name);
         setIsSpinning(false);
-        setCurrentWinners(selectedWinners);
-        playWinnerFanfare();
+        setCurrentSelected(chosenList);
+        playRevealFanfare();
         triggerEnaexConfetti();
 
         const nowStr = new Date().toLocaleTimeString("es-CL", {
@@ -398,21 +406,21 @@ export function RandomEnaexClient() {
 
         setHistory((prev) => {
           const validCount = prev.filter((h) => !h.alAgua).length;
-          const newRecords: WinnerRecord[] = selectedWinners.map((w, idx) => ({
-            id: `win-${Date.now()}-${idx}`,
+          const newRecords: SelectedRecord[] = chosenList.map((w, idx) => ({
+            id: `sel-${Date.now()}-${idx}`,
             order: validCount + idx + 1,
             name: w.name,
-            prize: drawPrize,
+            reason: drawReason,
             timestamp: nowStr,
           }));
           return [...newRecords, ...prev];
         });
 
-        if (removeWinnerFromPool) {
-          const winnerIds = new Set(selectedWinners.map((w) => w.id));
+        if (removeSelectedFromPool) {
+          const chosenIds = new Set(chosenList.map((w) => w.id));
           setParticipants((prev) =>
             prev.map((p) =>
-              winnerIds.has(p.id) ? { ...p, excluded: true } : p
+              chosenIds.has(p.id) ? { ...p, excluded: true } : p
             )
           );
         }
@@ -422,26 +430,24 @@ export function RandomEnaexClient() {
     nextTick();
   };
 
-  // Marcar el último ganador "¡Al agua!" y volver a girar
+  // Marcar el último seleccionado "¡Al agua!" y volver a girar
   const handleAlAgua = () => {
-    if (currentWinners.length === 0 || isSpinning) return;
-    const lastWinnerNames = new Set(currentWinners.map((w) => w.name));
+    if (currentSelected.length === 0 || isSpinning) return;
+    const lastNames = new Set(currentSelected.map((w) => w.name));
 
-    // Marcar el registro reciente como "Al agua" en el historial y reajustar numeración
     setHistory((prev) => {
       let marked = 0;
       const updated = prev.map((item) => {
         if (
-          marked < currentWinners.length &&
+          marked < currentSelected.length &&
           !item.alAgua &&
-          lastWinnerNames.has(item.name)
+          lastNames.has(item.name)
         ) {
           marked++;
           return { ...item, alAgua: true, order: 0 };
         }
         return item;
       });
-      // Recalcular numeración de ganadores válidos (de abajo hacia arriba)
       let validCounter = 0;
       const reversed = [...updated].reverse().map((item) => {
         if (item.alAgua) return item;
@@ -451,9 +457,8 @@ export function RandomEnaexClient() {
       return reversed.reverse();
     });
 
-    setCurrentWinners([]);
+    setCurrentSelected([]);
 
-    // Si aún quedan participantes activos, lanzar nuevo giro de inmediato
     const remainingPool = participants.filter((p) => !p.excluded);
     if (remainingPool.length > 0) {
       runTombolaSpin(remainingPool);
@@ -463,13 +468,13 @@ export function RandomEnaexClient() {
   const handleCopyHistory = async () => {
     if (history.length === 0) return;
     const lines = [
-      `🏆 RESULTADOS - ${eventTitle.toUpperCase()}`,
+      `🎯 SELECCIONADOS - ${eventTitle.toUpperCase()}`,
       "----------------------------------------",
       ...[...history].reverse().map((h) => {
         if (h.alAgua) {
-          return `💧 [Al agua] ${h.name}${h.prize ? ` (${h.prize})` : ""} - ${h.timestamp}`;
+          return `💧 [Al agua] ${h.name}${h.reason ? ` (${h.reason})` : ""} - ${h.timestamp}`;
         }
-        return `#${h.order} ${h.name}${h.prize ? ` — ${h.prize}` : ""} (${h.timestamp})`;
+        return `#${h.order} ${h.name}${h.reason ? ` — ${h.reason}` : ""} (${h.timestamp})`;
       }),
     ];
     try {
@@ -484,14 +489,14 @@ export function RandomEnaexClient() {
   const handleDownloadCsv = () => {
     if (history.length === 0) return;
     const rows = [
-      ["Puesto", "Nombre", "Premio / Motivo", "Estado", "Hora"],
+      ["N°", "Nombre", "Motivo / Detalle", "Estado", "Hora"],
       ...[...history]
         .reverse()
         .map((h) => [
           h.alAgua ? "-" : String(h.order),
           `"${h.name.replace(/"/g, '""')}"`,
-          `"${(h.prize || "").replace(/"/g, '""')}"`,
-          h.alAgua ? "Al agua" : "Ganador",
+          `"${(h.reason || "").replace(/"/g, '""')}"`,
+          h.alAgua ? "Al agua" : "Seleccionado",
           h.timestamp,
         ]),
     ];
@@ -501,7 +506,7 @@ export function RandomEnaexClient() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `resultados-${eventTitle
+    a.download = `seleccionados-${eventTitle
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")}.csv`;
     a.click();
@@ -514,7 +519,7 @@ export function RandomEnaexClient() {
     if (names.length < 2) return;
 
     const mixed = secureShuffle(names);
-    playWinnerFanfare();
+    playRevealFanfare();
 
     if (groupsMode === "order") {
       setShuffledOrder(mixed);
@@ -558,29 +563,29 @@ export function RandomEnaexClient() {
 
   return (
     <div ref={stageContainerRef} className="space-y-6 pb-8">
-      {/* Cabecera Corporativa Enaex */}
-      <header className="rounded-3xl border border-white/10 bg-gradient-to-r from-[#141923]/95 via-[#181d29]/95 to-[#1f1216]/95 p-5 shadow-2xl backdrop-blur-md sm:p-6">
+      {/* Cabecera Corporativa Enaex - Tema Claro */}
+      <header className="rounded-3xl border border-slate-200 bg-white p-5 shadow-lg shadow-slate-200/60 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
             {/* Emblema Corporativo ENAEX */}
-            <div className="flex h-12 items-center justify-center rounded-2xl bg-[#E30613] px-4 shadow-lg shadow-[#E30613]/30">
+            <div className="flex h-12 items-center justify-center rounded-2xl bg-[#E30613] px-4 shadow-md shadow-[#E30613]/25">
               <span className="font-display text-lg font-black tracking-wider text-white">
                 ENAEX
               </span>
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <span className="rounded-full border border-[#E30613]/40 bg-[#E30613]/15 px-2.5 py-0.5 text-[11px] font-extrabold uppercase tracking-wider text-[#ff6b74]">
-                  Randomizador Oficial
+                <span className="rounded-full border border-[#E30613]/25 bg-[#E30613]/10 px-2.5 py-0.5 text-[11px] font-extrabold uppercase tracking-wider text-[#E30613]">
+                  Selección Aleatoria Oficial
                 </span>
               </div>
               <input
                 type="text"
                 value={eventTitle}
                 onChange={(e) => setEventTitle(e.target.value)}
-                aria-label="Título del sorteo"
-                placeholder="Título del sorteo o actividad..."
-                className="mt-0.5 w-full max-w-md bg-transparent font-display text-xl font-extrabold text-white placeholder:text-slate-500 focus:border-b focus:border-[#E30613] focus:outline-none sm:text-2xl"
+                aria-label="Título de la actividad"
+                placeholder="Título de la selección o actividad..."
+                className="mt-0.5 w-full max-w-md bg-transparent font-display text-xl font-extrabold text-slate-900 placeholder:text-slate-400 focus:border-b-2 focus:border-[#E30613] focus:outline-none sm:text-2xl"
               />
             </div>
           </div>
@@ -593,12 +598,12 @@ export function RandomEnaexClient() {
               title={soundEnabled ? "Silenciar efectos" : "Activar sonido"}
               className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition ${
                 soundEnabled
-                  ? "border-white/15 bg-white/10 text-white hover:bg-white/15"
-                  : "border-white/10 bg-white/5 text-slate-400 hover:bg-white/10"
+                  ? "border-slate-200 bg-slate-100 text-slate-800 hover:bg-slate-200/80"
+                  : "border-slate-200 bg-white text-slate-400 hover:bg-slate-100"
               }`}
             >
               {soundEnabled ? (
-                <Volume2 className="h-4 w-4 text-[#ff4d57]" />
+                <Volume2 className="h-4 w-4 text-[#E30613]" />
               ) : (
                 <VolumeX className="h-4 w-4" />
               )}
@@ -611,12 +616,12 @@ export function RandomEnaexClient() {
               type="button"
               onClick={toggleFullscreen}
               title="Modo presentación / Pantalla completa"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-xs font-bold text-white transition hover:bg-white/15"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-100 px-3 py-2 text-xs font-bold text-slate-800 transition hover:bg-slate-200/80"
             >
               {isFullscreen ? (
-                <Minimize2 className="h-4 w-4 text-[#ff4d57]" />
+                <Minimize2 className="h-4 w-4 text-[#E30613]" />
               ) : (
-                <Maximize2 className="h-4 w-4 text-[#ff4d57]" />
+                <Maximize2 className="h-4 w-4 text-[#E30613]" />
               )}
               <span className="hidden sm:inline">
                 {isFullscreen ? "Salir" : "Proyectar"}
@@ -626,18 +631,18 @@ export function RandomEnaexClient() {
         </div>
 
         {/* Pestañas de Modo */}
-        <div className="mt-5 flex flex-wrap gap-2 border-t border-white/10 pt-4">
+        <div className="mt-5 flex flex-wrap gap-2 border-t border-slate-100 pt-4">
           <button
             type="button"
             onClick={() => setActiveTab("tombola")}
             className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-extrabold transition sm:text-sm ${
               activeTab === "tombola"
-                ? "bg-[#E30613] text-white shadow-lg shadow-[#E30613]/25"
-                : "border border-white/10 bg-white/5 text-slate-300 hover:bg-white/10"
+                ? "bg-[#E30613] text-white shadow-md shadow-[#E30613]/25"
+                : "border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
             }`}
           >
-            <Trophy className="h-4 w-4" />
-            Tómbola de Ganadores
+            <Award className="h-4 w-4" />
+            Tómbola de Seleccionados
           </button>
 
           <button
@@ -645,8 +650,8 @@ export function RandomEnaexClient() {
             onClick={() => setActiveTab("groups")}
             className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-extrabold transition sm:text-sm ${
               activeTab === "groups"
-                ? "bg-[#E30613] text-white shadow-lg shadow-[#E30613]/25"
-                : "border border-white/10 bg-white/5 text-slate-300 hover:bg-white/10"
+                ? "bg-[#E30613] text-white shadow-md shadow-[#E30613]/25"
+                : "border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
             }`}
           >
             <Shuffle className="h-4 w-4" />
@@ -658,20 +663,20 @@ export function RandomEnaexClient() {
       {/* Grilla Principal: Izquierda Participantes | Derecha Escenario */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* COLUMNA IZQUIERDA: Carga y gestión de participantes (5 cols) */}
-        <section className="flex flex-col rounded-3xl border border-white/10 bg-[#131822]/95 p-5 shadow-xl lg:col-span-5">
-          <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-3.5">
+        <section className="flex flex-col rounded-3xl border border-slate-200 bg-white p-5 shadow-lg shadow-slate-200/50 lg:col-span-5">
+          <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3.5">
             <div className="flex items-center gap-2">
               <Users className="h-5 w-5 text-[#E30613]" />
-              <h2 className="font-display text-lg font-bold text-white">
+              <h2 className="font-display text-lg font-bold text-slate-900">
                 Participantes
               </h2>
             </div>
             <div className="flex items-center gap-1.5">
-              <span className="rounded-full bg-[#E30613]/20 px-2.5 py-1 text-xs font-extrabold text-[#ff6b74]">
-                {activePool.length} en tómbola
+              <span className="rounded-full bg-[#E30613]/10 px-2.5 py-1 text-xs font-extrabold text-[#E30613]">
+                {activePool.length} disponibles
               </span>
               {participants.length !== activePool.length && (
-                <span className="rounded-full bg-white/10 px-2 py-1 text-[11px] font-semibold text-slate-300">
+                <span className="rounded-full bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-600">
                   {participants.length} total
                 </span>
               )}
@@ -685,11 +690,11 @@ export function RandomEnaexClient() {
               placeholder="Escribe un nombre y presiona Enter..."
               value={singleName}
               onChange={(e) => setSingleName(e.target.value)}
-              className="flex-1 rounded-xl border border-white/15 bg-black/40 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-[#E30613] focus:outline-none"
+              className="flex-1 rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#E30613] focus:bg-white focus:outline-none"
             />
             <button
               type="submit"
-              className="inline-flex shrink-0 items-center justify-center gap-1 rounded-xl bg-[#E30613] px-3.5 py-2.5 text-xs font-extrabold text-white shadow transition hover:bg-[#c50510]"
+              className="inline-flex shrink-0 items-center justify-center gap-1 rounded-xl bg-[#E30613] px-3.5 py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-[#c50510]"
             >
               <Plus className="h-4 w-4" />
               Agregar
@@ -701,9 +706,9 @@ export function RandomEnaexClient() {
             <button
               type="button"
               onClick={() => setShowBulkModal(true)}
-              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs font-bold text-slate-200 transition hover:bg-white/10"
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-100"
             >
-              <ClipboardPaste className="h-3.5 w-3.5 text-[#ff4d57]" />
+              <ClipboardPaste className="h-3.5 w-3.5 text-[#E30613]" />
               Pegar lista (Excel / Teams)
             </button>
 
@@ -712,7 +717,7 @@ export function RandomEnaexClient() {
                 type="button"
                 onClick={handleRemoveDuplicates}
                 title="Eliminar nombres repetidos"
-                className="rounded-xl border border-white/10 bg-white/5 px-2.5 py-2 text-xs font-semibold text-slate-300 transition hover:bg-white/10"
+                className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-100"
               >
                 Sin duplicados
               </button>
@@ -722,11 +727,11 @@ export function RandomEnaexClient() {
           {/* Listado scrollable de participantes */}
           <div className="mt-4 max-h-[360px] flex-1 space-y-1.5 overflow-y-auto pr-1">
             {participants.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-white/15 bg-black/20 p-6 text-center">
-                <p className="text-sm font-bold text-slate-300">
+              <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50/70 p-6 text-center">
+                <p className="text-sm font-bold text-slate-700">
                   La lista está vacía
                 </p>
-                <p className="mt-1 text-xs text-slate-400">
+                <p className="mt-1 text-xs text-slate-500">
                   Agrega nombres arriba o pega una columna completa desde Excel
                   o Teams.
                 </p>
@@ -737,8 +742,8 @@ export function RandomEnaexClient() {
                   key={p.id}
                   className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs transition ${
                     p.excluded
-                      ? "border-white/5 bg-black/20 text-slate-500"
-                      : "border-white/10 bg-black/35 text-white hover:border-white/20"
+                      ? "border-slate-200/70 bg-slate-100/70 text-slate-400"
+                      : "border-slate-200 bg-white text-slate-800 shadow-sm hover:border-slate-300"
                   }`}
                 >
                   <div className="flex min-w-0 items-center gap-2">
@@ -753,8 +758,8 @@ export function RandomEnaexClient() {
                       {p.name}
                     </span>
                     {p.excluded && (
-                      <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
-                        Ya salió
+                      <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                        Seleccionado
                       </span>
                     )}
                   </div>
@@ -765,7 +770,7 @@ export function RandomEnaexClient() {
                         type="button"
                         onClick={() => handleToggleParticipantExcluded(p.id)}
                         title="Devolver a la tómbola"
-                        className="rounded-lg px-2 py-1 text-[10px] font-bold text-emerald-300 hover:bg-emerald-500/15"
+                        className="rounded-lg px-2 py-1 text-[10px] font-bold text-emerald-700 hover:bg-emerald-50"
                       >
                         Reingresar
                       </button>
@@ -774,7 +779,7 @@ export function RandomEnaexClient() {
                       type="button"
                       onClick={() => handleDeleteParticipant(p.id)}
                       title="Quitar de la lista"
-                      className="rounded-lg p-1 text-slate-400 transition hover:bg-red-500/20 hover:text-red-300"
+                      className="rounded-lg p-1 text-slate-400 transition hover:bg-red-50 hover:text-red-600"
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
@@ -786,15 +791,15 @@ export function RandomEnaexClient() {
 
           {/* Pie de lista */}
           {participants.length > 0 && (
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3">
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
               {participants.some((p) => p.excluded) ? (
                 <button
                   type="button"
                   onClick={handleRestoreAllToPool}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-bold text-slate-200 hover:bg-white/10"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
                 >
-                  <RotateCcw className="h-3.5 w-3.5 text-emerald-400" />
-                  Reingresar todos a tómbola
+                  <RotateCcw className="h-3.5 w-3.5 text-emerald-600" />
+                  Reingresar todos
                 </button>
               ) : (
                 <span className="text-[11px] text-slate-400">
@@ -805,7 +810,7 @@ export function RandomEnaexClient() {
               <button
                 type="button"
                 onClick={handleClearParticipants}
-                className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-bold text-red-400 hover:bg-red-500/15"
+                className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-bold text-red-600 hover:bg-red-50"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 Vaciar lista
@@ -819,110 +824,104 @@ export function RandomEnaexClient() {
           {activeTab === "tombola" ? (
             <>
               {/* Panel de Configuración del Giro + Escenario */}
-              <div className="rounded-3xl border-2 border-[#E30613]/45 bg-gradient-to-b from-[#191f2d] via-[#131722] to-[#1a0f13] p-5 shadow-2xl sm:p-7">
+              <div className="rounded-3xl border-2 border-[#E30613]/25 bg-white p-5 shadow-xl shadow-slate-200/70 sm:p-7">
                 {/* Opciones del tiro */}
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
                   <div className="sm:col-span-7">
-                    <label className="mb-1 flex items-center gap-1.5 text-xs font-bold text-slate-300">
-                      <Gift className="h-3.5 w-3.5 text-[#ff4d57]" />
-                      Premio o motivo de este sorteo (opcional)
+                    <label className="mb-1 flex items-center gap-1.5 text-xs font-bold text-slate-700">
+                      <Tag className="h-3.5 w-3.5 text-[#E30613]" />
+                      Motivo o detalle de esta selección (opcional)
                     </label>
                     <input
                       type="text"
-                      placeholder="Ej: Premio #1, Gift Card, Turno..."
-                      value={prizeLabel}
-                      onChange={(e) => setPrizeLabel(e.target.value)}
-                      className="w-full rounded-xl border border-white/15 bg-black/40 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-[#E30613] focus:outline-none"
+                      placeholder="Ej: Turno #1, Actividad, Presentación..."
+                      value={reasonLabel}
+                      onChange={(e) => setReasonLabel(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#E30613] focus:bg-white focus:outline-none"
                     />
                   </div>
 
                   <div className="sm:col-span-5">
-                    <label className="mb-1 flex items-center gap-1.5 text-xs font-bold text-slate-300">
-                      <UserCheck className="h-3.5 w-3.5 text-[#ff4d57]" />
-                      Ganadores por giro
+                    <label className="mb-1 flex items-center gap-1.5 text-xs font-bold text-slate-700">
+                      <UserCheck className="h-3.5 w-3.5 text-[#E30613]" />
+                      Seleccionados por giro
                     </label>
                     <select
-                      value={winnersPerDraw}
+                      value={selectedPerDraw}
                       onChange={(e) =>
-                        setWinnersPerDraw(Number(e.target.value))
+                        setSelectedPerDraw(Number(e.target.value))
                       }
-                      className="w-full rounded-xl border border-white/15 bg-black/45 px-3 py-2.5 text-sm font-bold text-white focus:border-[#E30613] focus:outline-none"
+                      className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2.5 text-sm font-bold text-slate-900 focus:border-[#E30613] focus:bg-white focus:outline-none"
                     >
-                      <option value={1} className="bg-slate-900">
-                        1 ganador
-                      </option>
-                      <option value={2} className="bg-slate-900">
-                        2 ganadores
-                      </option>
-                      <option value={3} className="bg-slate-900">
-                        3 ganadores
-                      </option>
-                      <option value={5} className="bg-slate-900">
-                        5 ganadores
-                      </option>
+                      <option value={1}>1 seleccionado</option>
+                      <option value={2}>2 seleccionados</option>
+                      <option value={3}>3 seleccionados</option>
+                      <option value={5}>5 seleccionados</option>
                     </select>
                   </div>
                 </div>
 
-                <div className="mt-3 flex items-center justify-between rounded-xl border border-white/10 bg-black/25 px-3.5 py-2">
-                  <span className="text-xs font-semibold text-slate-300">
-                    Descontar ganador para que no vuelva a salir
+                <div className="mt-3 flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+                  <span className="text-xs font-semibold text-slate-700">
+                    Descontar seleccionado para que no vuelva a salir
                   </span>
                   <button
                     type="button"
                     role="switch"
-                    aria-checked={removeWinnerFromPool}
+                    aria-checked={removeSelectedFromPool}
                     onClick={() =>
-                      setRemoveWinnerFromPool(!removeWinnerFromPool)
+                      setRemoveSelectedFromPool(!removeSelectedFromPool)
                     }
                     className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full p-0.5 transition-colors ${
-                      removeWinnerFromPool ? "bg-[#E30613]" : "bg-white/20"
+                      removeSelectedFromPool ? "bg-[#E30613]" : "bg-slate-300"
                     }`}
                   >
                     <span
                       className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
-                        removeWinnerFromPool ? "translate-x-5" : "translate-x-0"
+                        removeSelectedFromPool
+                          ? "translate-x-5"
+                          : "translate-x-0"
                       }`}
                     />
                   </button>
                 </div>
 
                 {/* ESCENARIO CENTRAL DE LA TÓMBOLA */}
-                <div className="my-6 flex min-h-[240px] flex-col items-center justify-center rounded-3xl border border-white/15 bg-gradient-to-b from-black/60 to-black/40 px-5 py-8 text-center shadow-inner">
+                <div className="my-6 flex min-h-[240px] flex-col items-center justify-center rounded-3xl border-2 border-slate-200 bg-gradient-to-b from-slate-50 to-slate-100/80 px-5 py-8 text-center shadow-inner">
                   {isSpinning ? (
                     <div className="space-y-3">
-                      <span className="inline-block animate-pulse rounded-full bg-[#E30613]/25 px-3.5 py-1 text-xs font-extrabold uppercase tracking-widest text-[#ff6b74]">
-                        Girando Tómbola Enaex...
+                      <span className="inline-block animate-pulse rounded-full bg-[#E30613]/15 px-3.5 py-1 text-xs font-extrabold uppercase tracking-widest text-[#E30613]">
+                        Seleccionando al azar...
                       </span>
-                      <div className="my-2 font-display text-3xl font-black tracking-tight text-white sm:text-5xl">
+                      <div className="my-2 font-display text-3xl font-black tracking-tight text-slate-900 sm:text-5xl">
                         {rollingName}
                       </div>
                     </div>
-                  ) : currentWinners.length > 0 ? (
+                  ) : currentSelected.length > 0 ? (
                     <div className="animate-popIn w-full space-y-4">
-                      <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-300 to-amber-500 text-slate-950 shadow-lg shadow-amber-500/25">
-                        <Trophy className="h-8 w-8" />
+                      <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#E30613] text-white shadow-lg shadow-[#E30613]/25">
+                        <Award className="h-8 w-8" />
                       </div>
                       <div>
-                        <span className="rounded-full bg-amber-400/20 px-3 py-1 text-xs font-extrabold uppercase tracking-widest text-amber-300">
-                          {currentWinners.length > 1
-                            ? `¡${currentWinners.length} Ganadores Seleccionados!`
-                            : "¡Ganador/a del Sorteo!"}
+                        <span className="rounded-full border border-[#E30613]/25 bg-[#E30613]/10 px-3.5 py-1 text-xs font-extrabold uppercase tracking-widest text-[#E30613]">
+                          {currentSelected.length > 1
+                            ? `¡${currentSelected.length} Seleccionados!`
+                            : "¡Seleccionado/a!"}
                         </span>
-                        {currentDrawPrize && (
-                          <p className="mt-1.5 text-sm font-bold text-slate-300">
-                            🎁 {currentDrawPrize}
+                        {currentDrawReason && (
+                          <p className="mt-1.5 text-sm font-bold text-slate-600">
+                            📌 {currentDrawReason}
                           </p>
                         )}
                       </div>
 
                       <div className="space-y-2">
-                        {currentWinners.map((w) => (
+                        {currentSelected.map((w) => (
                           <div
                             key={w.id}
-                            className="mx-auto max-w-lg rounded-2xl border-2 border-amber-400/70 bg-gradient-to-r from-[#E30613]/25 via-amber-400/15 to-[#E30613]/25 px-5 py-4 shadow-lg"
+                            className="mx-auto max-w-lg rounded-2xl border-2 border-[#E30613] bg-white px-5 py-4 shadow-md"
                           >
-                            <p className="font-display text-3xl font-black tracking-tight text-white sm:text-4xl">
+                            <p className="font-display text-3xl font-black tracking-tight text-slate-900 sm:text-4xl">
                               {w.name}
                             </p>
                           </div>
@@ -931,19 +930,19 @@ export function RandomEnaexClient() {
                     </div>
                   ) : (
                     <div className="space-y-2">
-                      <div className="mx-auto mb-2 flex h-14 w-14 items-center justify-center rounded-2xl border border-white/10 bg-white/5 text-2xl">
+                      <div className="mx-auto mb-2 flex h-14 w-14 items-center justify-center rounded-2xl border border-slate-200 bg-white text-2xl shadow-sm">
                         🎲
                       </div>
-                      <p className="font-display text-xl font-bold text-white sm:text-2xl">
+                      <p className="font-display text-xl font-bold text-slate-800 sm:text-2xl">
                         {activePool.length === 0
                           ? "Agrega participantes para comenzar"
                           : `${activePool.length} participante${
                               activePool.length === 1 ? "" : "s"
-                            } listo${
+                            } disponible${
                               activePool.length === 1 ? "" : "s"
                             } en la tómbola`}
                       </p>
-                      <p className="text-xs text-slate-400">
+                      <p className="text-xs text-slate-500">
                         Selección aleatoria criptográfica imparcial
                       </p>
                     </div>
@@ -956,38 +955,38 @@ export function RandomEnaexClient() {
                     type="button"
                     disabled={activePool.length === 0 || isSpinning}
                     onClick={() => runTombolaSpin()}
-                    className="flex flex-1 items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-[#E30613] via-[#ff1e2d] to-[#c50510] px-6 py-4 text-lg font-black text-white shadow-xl shadow-[#E30613]/30 transition hover:brightness-110 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-40"
+                    className="flex flex-1 items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-[#E30613] via-[#f01421] to-[#c50510] px-6 py-4 text-lg font-black text-white shadow-lg shadow-[#E30613]/25 transition hover:brightness-105 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <Sparkles className="h-6 w-6" />
                     {isSpinning
-                      ? "Sorteando..."
-                      : currentWinners.length > 0
-                      ? "¡Girar nuevo sorteo!"
+                      ? "Seleccionando..."
+                      : currentSelected.length > 0
+                      ? "¡Seleccionar siguiente!"
                       : "¡GIRAR TÓMBOLA!"}
                   </button>
 
-                  {currentWinners.length > 0 && !isSpinning && (
+                  {currentSelected.length > 0 && !isSpinning && (
                     <button
                       type="button"
                       onClick={handleAlAgua}
                       title="Marcar al agua y repetir el giro"
-                      className="inline-flex items-center justify-center gap-2 rounded-2xl border border-sky-400/40 bg-sky-500/15 px-4 py-4 text-xs font-extrabold text-sky-200 transition hover:bg-sky-500/25"
+                      className="inline-flex items-center justify-center gap-2 rounded-2xl border border-sky-300 bg-sky-50 px-4 py-4 text-xs font-extrabold text-sky-700 transition hover:bg-sky-100"
                     >
-                      <Droplets className="h-4 w-4 text-sky-300" />
+                      <Droplets className="h-4 w-4 text-sky-600" />
                       ¡Al agua!
                     </button>
                   )}
                 </div>
               </div>
 
-              {/* Historial de Ganadores */}
+              {/* Historial de Seleccionados */}
               {history.length > 0 && (
-                <div className="rounded-3xl border border-white/10 bg-[#131822]/95 p-5 shadow-xl">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3.5">
+                <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-lg shadow-slate-200/50">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3.5">
                     <div className="flex items-center gap-2">
-                      <Trophy className="h-4 w-4 text-amber-400" />
-                      <h3 className="font-display text-base font-bold text-white">
-                        Historial de Resultados (
+                      <Award className="h-4 w-4 text-[#E30613]" />
+                      <h3 className="font-display text-base font-bold text-slate-900">
+                        Historial de Seleccionados (
                         {history.filter((h) => !h.alAgua).length})
                       </h3>
                     </div>
@@ -996,11 +995,11 @@ export function RandomEnaexClient() {
                       <button
                         type="button"
                         onClick={handleCopyHistory}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-white/15"
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-100"
                       >
                         {copiedHistory ? (
                           <>
-                            <Check className="h-3.5 w-3.5 text-emerald-400" />
+                            <Check className="h-3.5 w-3.5 text-emerald-600" />
                             Copiado
                           </>
                         ) : (
@@ -1014,7 +1013,7 @@ export function RandomEnaexClient() {
                       <button
                         type="button"
                         onClick={handleDownloadCsv}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-white/15"
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-100"
                       >
                         <Download className="h-3.5 w-3.5" />
                         CSV
@@ -1024,12 +1023,14 @@ export function RandomEnaexClient() {
                         type="button"
                         onClick={() => {
                           if (
-                            window.confirm("¿Limpiar historial de ganadores?")
+                            window.confirm(
+                              "¿Limpiar historial de seleccionados?"
+                            )
                           ) {
                             setHistory([]);
                           }
                         }}
-                        className="rounded-xl px-2.5 py-1.5 text-xs font-bold text-slate-400 hover:bg-red-500/15 hover:text-red-300"
+                        className="rounded-xl px-2.5 py-1.5 text-xs font-bold text-slate-500 hover:bg-red-50 hover:text-red-600"
                       >
                         Limpiar
                       </button>
@@ -1042,31 +1043,31 @@ export function RandomEnaexClient() {
                         key={item.id}
                         className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
                           item.alAgua
-                            ? "border-sky-400/20 bg-sky-950/20 text-sky-200/70"
-                            : "border-white/10 bg-black/35 text-white"
+                            ? "border-sky-200 bg-sky-50/70 text-sky-700"
+                            : "border-slate-200 bg-slate-50/70 text-slate-900"
                         }`}
                       >
                         <div className="flex items-center gap-2.5">
                           {item.alAgua ? (
-                            <span className="rounded-lg bg-sky-500/20 px-2 py-0.5 text-[10px] font-extrabold text-sky-300">
+                            <span className="rounded-lg bg-sky-100 px-2 py-0.5 text-[10px] font-extrabold text-sky-700">
                               💧 Al agua
                             </span>
                           ) : (
-                            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-amber-400/20 text-[11px] font-extrabold text-amber-300">
+                            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#E30613]/15 text-[11px] font-extrabold text-[#E30613]">
                               #{item.order}
                             </span>
                           )}
                           <div>
                             <span
                               className={`font-extrabold ${
-                                item.alAgua ? "line-through" : "text-white"
+                                item.alAgua ? "line-through" : "text-slate-900"
                               }`}
                             >
                               {item.name}
                             </span>
-                            {item.prize && (
-                              <span className="ml-2 rounded bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-amber-200">
-                                {item.prize}
+                            {item.reason && (
+                              <span className="ml-2 rounded bg-slate-200/80 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                                {item.reason}
                               </span>
                             )}
                           </div>
@@ -1082,16 +1083,16 @@ export function RandomEnaexClient() {
             </>
           ) : (
             /* MODO 2: ORDEN ALEATORIO / FORMAR EQUIPOS */
-            <div className="rounded-3xl border border-white/15 bg-[#131822]/95 p-5 shadow-2xl sm:p-7">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
+            <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-xl shadow-slate-200/60 sm:p-7">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
                 <div className="flex gap-2">
                   <button
                     type="button"
                     onClick={() => setGroupsMode("order")}
                     className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition ${
                       groupsMode === "order"
-                        ? "bg-white text-slate-950"
-                        : "bg-white/5 text-slate-300 hover:bg-white/10"
+                        ? "bg-slate-900 text-white"
+                        : "border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
                     }`}
                   >
                     <ListOrdered className="h-4 w-4" />
@@ -1102,8 +1103,8 @@ export function RandomEnaexClient() {
                     onClick={() => setGroupsMode("teams")}
                     className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition ${
                       groupsMode === "teams"
-                        ? "bg-white text-slate-950"
-                        : "bg-white/5 text-slate-300 hover:bg-white/10"
+                        ? "bg-slate-900 text-white"
+                        : "border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
                     }`}
                   >
                     <LayoutGrid className="h-4 w-4" />
@@ -1113,7 +1114,7 @@ export function RandomEnaexClient() {
 
                 {groupsMode === "teams" && (
                   <div className="flex items-center gap-2">
-                    <label className="text-xs font-bold text-slate-300">
+                    <label className="text-xs font-bold text-slate-700">
                       Cantidad de equipos:
                     </label>
                     <input
@@ -1126,7 +1127,7 @@ export function RandomEnaexClient() {
                           Math.max(2, Math.min(20, Number(e.target.value) || 2))
                         )
                       }
-                      className="w-16 rounded-xl border border-white/20 bg-black/40 px-2.5 py-1.5 text-center text-sm font-extrabold text-white focus:border-[#E30613] focus:outline-none"
+                      className="w-16 rounded-xl border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-center text-sm font-extrabold text-slate-900 focus:border-[#E30613] focus:bg-white focus:outline-none"
                     />
                   </div>
                 )}
@@ -1136,7 +1137,7 @@ export function RandomEnaexClient() {
                 type="button"
                 disabled={activePool.length < 2}
                 onClick={handleGenerateOrderOrTeams}
-                className="mt-4 flex w-full items-center justify-center gap-2 rounded-2xl bg-[#E30613] px-6 py-4 text-base font-black text-white shadow-lg shadow-[#E30613]/25 transition hover:bg-[#c50510] disabled:cursor-not-allowed disabled:opacity-40"
+                className="mt-4 flex w-full items-center justify-center gap-2 rounded-2xl bg-[#E30613] px-6 py-4 text-base font-black text-white shadow-md shadow-[#E30613]/25 transition hover:bg-[#c50510] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Shuffle className="h-5 w-5" />
                 {groupsMode === "order"
@@ -1148,17 +1149,17 @@ export function RandomEnaexClient() {
               {groupsMode === "order" && shuffledOrder.length > 0 && (
                 <div className="mt-5 space-y-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-extrabold uppercase tracking-wider text-slate-300">
+                    <span className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
                       Orden generado ({shuffledOrder.length}):
                     </span>
                     <button
                       type="button"
                       onClick={handleCopyOrderOrTeams}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/15"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
                     >
                       {copiedTeams ? (
                         <>
-                          <Check className="h-3.5 w-3.5 text-emerald-400" />
+                          <Check className="h-3.5 w-3.5 text-emerald-600" />
                           Copiado
                         </>
                       ) : (
@@ -1173,12 +1174,12 @@ export function RandomEnaexClient() {
                     {shuffledOrder.map((person, i) => (
                       <div
                         key={`${person}-${i}`}
-                        className="flex items-center gap-2.5 rounded-xl border border-white/10 bg-black/35 px-3.5 py-2.5 text-xs"
+                        className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs"
                       >
-                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#E30613]/25 font-extrabold text-[#ff6b74]">
+                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#E30613]/15 font-extrabold text-[#E30613]">
                           {i + 1}
                         </span>
-                        <span className="truncate font-bold text-white">
+                        <span className="truncate font-bold text-slate-900">
                           {person}
                         </span>
                       </div>
@@ -1191,17 +1192,17 @@ export function RandomEnaexClient() {
               {groupsMode === "teams" && generatedTeams.length > 0 && (
                 <div className="mt-5 space-y-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-extrabold uppercase tracking-wider text-slate-300">
+                    <span className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
                       Equipos formados ({generatedTeams.length}):
                     </span>
                     <button
                       type="button"
                       onClick={handleCopyOrderOrTeams}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/15"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
                     >
                       {copiedTeams ? (
                         <>
-                          <Check className="h-3.5 w-3.5 text-emerald-400" />
+                          <Check className="h-3.5 w-3.5 text-emerald-600" />
                           Copiado
                         </>
                       ) : (
@@ -1216,12 +1217,12 @@ export function RandomEnaexClient() {
                     {generatedTeams.map((members, idx) => (
                       <div
                         key={`team-${idx}`}
-                        className="rounded-2xl border border-white/15 bg-black/35 p-3.5"
+                        className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5"
                       >
-                        <p className="mb-2 border-b border-white/10 pb-1.5 text-xs font-extrabold uppercase tracking-wider text-[#ff6b74]">
+                        <p className="mb-2 border-b border-slate-200 pb-1.5 text-xs font-extrabold uppercase tracking-wider text-[#E30613]">
                           Equipo {idx + 1} ({members.length})
                         </p>
-                        <ul className="space-y-1 text-xs text-white">
+                        <ul className="space-y-1 text-xs text-slate-800">
                           {members.map((m, j) => (
                             <li key={`${m}-${j}`} className="font-semibold">
                               • {m}
@@ -1240,22 +1241,22 @@ export function RandomEnaexClient() {
 
       {/* Modal para pegar lista masiva desde Excel / Teams / WhatsApp */}
       {showBulkModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-          <div className="animate-popIn w-full max-w-lg rounded-3xl border border-white/15 bg-[#141923] p-6 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-white/10 pb-3">
-              <h3 className="font-display text-lg font-bold text-white">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm">
+          <div className="animate-popIn w-full max-w-lg rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-display text-lg font-bold text-slate-900">
                 Pegar lista de participantes
               </h3>
               <button
                 type="button"
                 onClick={() => setShowBulkModal(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-white"
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <p className="mt-3 text-xs text-slate-300">
+            <p className="mt-3 text-xs text-slate-600">
               Pega los nombres (uno por línea o separados por coma). Puedes
               copiar directamente una columna de Excel o una lista de Teams.
             </p>
@@ -1263,17 +1264,19 @@ export function RandomEnaexClient() {
             <textarea
               rows={8}
               autoFocus
-              placeholder={"Juan Pérez\nCamila Soto\nMatías Rojas\nFrancisca Díaz..."}
+              placeholder={
+                "Juan Pérez\nCamila Soto\nMatías Rojas\nFrancisca Díaz..."
+              }
               value={bulkText}
               onChange={(e) => setBulkText(e.target.value)}
-              className="mt-3 w-full rounded-2xl border border-white/20 bg-black/45 p-3.5 text-sm text-white placeholder:text-slate-500 focus:border-[#E30613] focus:outline-none"
+              className="mt-3 w-full rounded-2xl border border-slate-300 bg-slate-50 p-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#E30613] focus:bg-white focus:outline-none"
             />
 
             <div className="mt-4 flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setShowBulkModal(false)}
-                className="rounded-xl px-4 py-2.5 text-xs font-bold text-slate-300 hover:bg-white/10"
+                className="rounded-xl px-4 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-100"
               >
                 Cancelar
               </button>

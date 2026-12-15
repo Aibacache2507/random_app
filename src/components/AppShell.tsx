@@ -17,24 +17,28 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   if (isEnaex) {
     return (
-      <div className="relative min-h-dvh bg-[#0b0f17] text-slate-100 selection:bg-[#E30613] selection:text-white">
-        {/* Fondo corporativo Enaex: degradado oscuro elegante con resplandor rojo corporativo */}
+      <div
+        style={{ colorScheme: "light" }}
+        className="relative min-h-dvh bg-slate-50 text-slate-900 selection:bg-[#E30613] selection:text-white"
+      >
+        {/* Fondo corporativo claro Enaex: superficie limpia blanca/gris con acento superior rojo Enaex */}
         <div
           aria-hidden="true"
           className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
           style={{
             background:
-              "radial-gradient(circle at 50% -10%, rgba(227, 6, 19, 0.26) 0%, rgba(15, 23, 42, 0.92) 45%, #090d14 100%)",
+              "radial-gradient(circle at 50% -15%, rgba(227, 6, 19, 0.10) 0%, rgba(248, 250, 252, 0.95) 45%, #f1f5f9 100%)",
           }}
         />
         <div className="relative z-10 flex min-h-dvh flex-col">
+          <div className="h-1.5 w-full bg-gradient-to-r from-[#b8000b] via-[#E30613] to-[#ff3b47]" />
           <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
             {children}
           </main>
-          <footer className="relative z-10 border-t border-white/10 bg-black/40 px-4 py-4 text-center text-xs text-slate-400">
+          <footer className="relative z-10 border-t border-slate-200 bg-white px-4 py-4 text-center text-xs text-slate-500">
             <p>
-              <strong className="text-white">Random Enaex</strong> • Sorteador
-              aleatorio criptográfico
+              <strong className="text-slate-800">Random Enaex</strong> •
+              Sorteador aleatorio criptográfico
             </p>
           </footer>
         </div>
